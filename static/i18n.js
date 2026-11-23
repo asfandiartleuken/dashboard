@@ -16,7 +16,13 @@ document.documentElement.lang = LANG;
 
 const EN = {
   // nav / header
-  "Обзор": "Overview", "Календарь": "Calendar", "Задачи": "Tasks", "Экранное время": "Screen time",
+  "Обзор": "Overview", "Итоги недели": "Weekly review", "итоги недели": "weekly review",
+  "новое": "new", "как на прошлой": "same as last week", "эта неделя ещё не началась": "this week hasn't started yet",
+  "сравнение с прошлой неделей": "compared with last week (per-day average)", "прошло дней": "days so far",
+  "экранное время / день": "screen time / day", "в среднем": "avg", "день": "day", "задач сделано": "tasks done",
+  "добавлено": "added", "отметок": "check-ins", "экранное время по дням": "screen time by day",
+  "меньше всего": "least", "больше всего": "most", "топ приложений недели": "top apps this week",
+  "дн в норме": "days within limit", "сделано за неделю": "done this week", "пока ничего": "nothing yet", "Календарь": "Calendar", "Задачи": "Tasks", "Экранное время": "Screen time",
   "Привычки": "Habits", "Помодоро": "Pomodoro", "Настройки": "Settings", "Дашборд": "Dashboard",
   "Предыдущий день": "Previous day", "Следующий день": "Next day", "Обновить": "Refresh",
   "Предыдущая неделя": "Previous week", "Следующая неделя": "Next week",

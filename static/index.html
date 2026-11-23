@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Дашборд</title>
-  <link rel="stylesheet" href="/static/style.css?v=6">
-  <script src="/static/i18n.js?v=6"></script>
+  <link rel="stylesheet" href="/static/style.css?v=7">
+  <script src="/static/i18n.js?v=7"></script>
 </head>
 <body>
 <div class="shell">
@@ -18,6 +18,16 @@
     <div class="errors" id="errors" hidden></div>
 
     <div class="board" id="board">
+      <section class="card" id="c-review" data-v="review">
+        <div class="card-head">
+          <div><h2>итоги недели</h2><div class="sub" id="rv-sub"></div></div>
+          <div class="yearnav">
+            <button class="link" id="rv-prev" title="Предыдущая неделя">‹</button><span id="rv-label"></span><button class="link" id="rv-next" title="Следующая неделя">›</button>
+          </div>
+        </div>
+        <div id="review"></div>
+      </section>
+
       <section class="card" id="c-activity" data-v="overview activity">
         <div class="card-head">
           <div><h2>экранное время</h2><div class="sub" id="act-sub"></div></div>
@@ -158,6 +168,7 @@
   <aside class="nav">
     <nav id="nav">
       <a href="#overview" data-view="overview">Обзор</a>
+      <a href="#review" data-view="review">Итоги недели</a>
       <a href="#calendar" data-view="calendar">Календарь</a>
       <a href="#tasks" data-view="tasks">Задачи</a>
       <a href="#activity" data-view="activity">Экранное время</a>
@@ -206,7 +217,8 @@
   </form>
 </dialog>
 
-<script src="/static/app.js?v=6"></script>
-<script src="/static/pomodoro.js?v=6"></script>
+<script src="/static/app.js?v=7"></script>
+<script src="/static/pomodoro.js?v=7"></script>
+<script src="/static/review.js?v=7"></script>
 </body>
 </html>

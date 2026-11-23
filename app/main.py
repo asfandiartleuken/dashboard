@@ -395,6 +395,63 @@ def delete_goal(gid: int):
     return {"ok": True}
 
 
+# ---------------- weekly review ----------------
+
+def week_stats(c, mon: date) -> dict:
+    """Numbers for the Mon–Sun week starting at `mon` (days after today are ignored)."""
+    today = db.logical_today(c)
+    sun = mon + timedelta(days=6)
+    last = min(sun, today)
+    a, b = mon.isoformat(), last.isoformat()
+    n_days = max(0, (last - mon).days + 1)
+    one = lambda sql, *args: c.execute(sql, args).fetchone()[0] or 0
+    screen = {
+        "total": one("SELECT SUM(seconds) FROM screen_daily WHERE date BETWEEN ? AND ?", a, b),
+        "pc": one("SELECT SUM(seconds) FROM screen_daily WHERE date BETWEEN ? AND ? AND device LIKE 'pc:%'", a, b),
+        "phone": one("SELECT SUM(seconds) FROM screen_daily WHERE date BETWEEN ? AND ? AND device = 'phone'", a, b),
+    }
+    per_day = {r["date"]: r["v"] for r in c.execute(
+        "SELECT date, SUM(seconds) v FROM screen_daily WHERE date BETWEEN ? AND ? GROUP BY date", (a, b))}
+    apps = many(c, "SELECT app, SUM(seconds) seconds FROM screen_daily WHERE date BETWEEN ? AND ? "
+                   "GROUP BY app ORDER BY seconds DESC LIMIT 8", a, b)
+    habits = active_habits(c)
+    logs = habit_dates(c, habits, a, b)
+    hab = [{"id": h["id"], "name": h["name"], "emoji": h["emoji"], "done": len(logs[h["id"]]),
+            "days": [(mon + timedelta(days=i)).isoformat() in logs[h["id"]] if mon + timedelta(days=i) <= last else None
+                     for i in range(7)]} for h in habits]
+    goals = []
+    for g in many(c, "SELECT * FROM screen_goals ORDER BY id"):
+        ok = sum(1 for i in range(n_days)
+                 if (x := (mon + timedelta(days=i)).isoformat()) in per_day and goal_used(c, g["target"], x) <= g["limit_min"] * 60)
+        goals.append({"target": g["target"], "limit_min": g["limit_min"], "ok": ok, "days": sum(1 for i in range(n_days) if (mon + timedelta(days=i)).isoformat() in per_day)})
+    return {
+        "start": mon.isoformat(), "end": sun.isoformat(), "days": n_days,
+        "screen": screen, "screen_days": per_day, "apps": apps,
+        "focus": {"count": one("SELECT COUNT(*) FROM pomodoros WHERE date BETWEEN ? AND ?", a, b),
+                  "minutes": one("SELECT SUM(minutes) FROM pomodoros WHERE date BETWEEN ? AND ?", a, b)},
+        "tasks": {"done": one("SELECT COUNT(*) FROM tasks WHERE done_on BETWEEN ? AND ?", a, b),
+                  "created": one("SELECT COUNT(*) FROM tasks WHERE substr(created, 1, 10) BETWEEN ? AND ?", a, b),
+                  "titles": [r[0] for r in c.execute("SELECT title FROM tasks WHERE done_on BETWEEN ? AND ? ORDER BY done_on", (a, b))]},
+        "habits": hab, "goals": goals,
+    } if n_days else {"start": mon.isoformat(), "end": sun.isoformat(), "days": 0}
+
+
+@app.get("/api/review")
+def review(date: str | None = None):
+    """Weekly review for the Mon–Sun week containing `date`, plus the previous week for comparison."""
+    with db.connect() as c:
+        d = parse_date(date, c)
+        mon = d - timedelta(days=d.weekday())
+        week, prev = week_stats(c, mon), week_stats(c, mon - timedelta(days=7))
+        if week["days"] and prev["days"]:
+            # time of the same apps in the previous week (not only its own top list)
+            pa, pb = prev["start"], (mon - timedelta(days=1)).isoformat()
+            for x in week["apps"]:
+                x["prev"] = c.execute("SELECT COALESCE(SUM(seconds), 0) FROM screen_daily WHERE date BETWEEN ? AND ? AND app = ?",
+                                      (pa, pb, x["app"])).fetchone()[0]
+        return {"today": db.logical_today(c).isoformat(), "week": week, "prev": prev}
+
+
 # ---------------- pomodoro ----------------
 
 class PomodoroIn(BaseModel):

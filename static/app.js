@@ -432,13 +432,14 @@ async function loadMonth() {
 // ---------- views ----------
 function applyView() {
   const v = (location.hash.slice(1) || "overview");
-  state.view = ["overview", "calendar", "tasks", "pomodoro", "activity", "habits"].includes(v) ? v : "overview";
-  for (const v of ["overview", "calendar", "tasks", "pomodoro"]) $("#board").classList.toggle(v, state.view === v);
+  state.view = ["overview", "review", "calendar", "tasks", "pomodoro", "activity", "habits"].includes(v) ? v : "overview";
+  for (const v of ["overview", "review", "calendar", "tasks", "pomodoro"]) $("#board").classList.toggle(v, state.view === v);
   document.querySelectorAll("#board .card").forEach((c) => { c.hidden = !c.dataset.v.split(" ").includes(state.view); });
   document.querySelectorAll("#nav a[data-view]").forEach((a) => a.classList.toggle("on", a.dataset.view === state.view));
   if (VIEW_METRIC[state.view]) state.metric = VIEW_METRIC[state.view];
   if (state.day) renderTasks();
   if (state.day && !$("#c-month").hidden) loadMonth();
+  if (state.view === "review") window.loadReview?.();
 }
 
 // ---------- settings ----------
