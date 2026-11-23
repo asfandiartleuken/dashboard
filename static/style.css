@@ -495,3 +495,21 @@ kbd { font: 11.5px var(--mono); background: var(--hover); border: 1px solid var(
 .board.overview .yr-inner { min-width: 0; grid-template-columns: 14px minmax(0, 1fr); }
 .board.overview .yr-months, .board.overview .yr-cells { grid-template-columns: repeat(var(--weeks), minmax(0, 1fr)); gap: 2px; }
 .board.overview .yr-dows { gap: 2px; }
+
+/* habits section: one wide card, big centred grids that use the free space */
+.board.habits { grid-template-columns: minmax(0, 1fr); }
+.board.habits #c-habits { min-height: calc(100vh - 160px); display: flex; flex-direction: column; }
+.board.habits #habit-grids { flex: 1; display: flex; flex-direction: column; justify-content: center; }
+.board.habits .habit { grid-template-columns: 170px minmax(0, 1fr); padding: 22px 0; max-width: 1400px; margin: 0 auto; width: 100%; }
+.board.habits .habit-name { padding-top: 22px; font-size: 14px; }
+.board.habits .yr-inner { min-width: 0; grid-template-columns: 20px minmax(0, 1fr); justify-content: center; }
+.board.habits .yr-months, .board.habits .yr-cells { grid-template-columns: repeat(var(--weeks), minmax(0, 1fr)); gap: 4px; }
+.board.habits .yr-dows { gap: 4px; }
+.board.habits .yr-months span { font-size: 10.5px; }
+.board.habits .yr-dows span { font-size: 9.5px; }
+.board.habits .yr-cells i { border-radius: 3px; }
+.board.habits .habit-foot { max-width: 1400px; margin: 10px auto 0; width: 100%; }
+@media (max-width: 760px) {
+  .board.habits .habit { grid-template-columns: minmax(0, 1fr); }
+  .board.habits .yr-inner { min-width: 560px; }
+}
