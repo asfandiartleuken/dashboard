@@ -53,6 +53,10 @@ CREATE TABLE IF NOT EXISTS screen_goals (
     target    TEXT NOT NULL UNIQUE,  -- 'all' | 'phone' | 'pc' | 'app:<name>'
     limit_min INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS stepik_daily (
+    date  TEXT PRIMARY KEY,         -- UTC day (Stepik counts days in UTC)
+    count INTEGER NOT NULL          -- steps solved that day
+);
 DROP TABLE IF EXISTS meals;
 DROP TABLE IF EXISTS workouts;
 DROP TABLE IF EXISTS sleep;
@@ -71,6 +75,7 @@ DEFAULT_SETTINGS = {
     "pomo_long": "15",
     "pomo_every": "4",
     "pomo_autostart": "0",
+    "stepik_user": "",
     "hidden_apps": "Syncthing-Fork,ActivityWatch",  # service apps that are not real screen time
 }
 

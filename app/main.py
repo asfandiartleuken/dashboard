@@ -38,6 +38,69 @@ def many(c, sql, *args):
     return [dict(r) for r in c.execute(sql, args)]
 
 
+# ---------------- Stepik ----------------
+
+_stepik_synced = 0.0
+
+
+def sync_stepik(force: bool = False) -> str | None:
+    """Pull the Stepik activity calendar into stepik_daily (at most every 15 min). Returns an error text or None."""
+    global _stepik_synced
+    import time as _t
+    with db.connect() as c:
+        uid = db.get_settings(c).get("stepik_user", "")
+    if not uid or (not force and _t.time() - _stepik_synced < 900):
+        return None
+    try:
+        days = ext.stepik_activity(uid)
+    except Exception as e:
+        return f"Stepik: {e.__class__.__name__}"
+    with db.connect() as c:
+        c.executemany("INSERT INTO stepik_daily(date, count) VALUES (?, ?) "
+                      "ON CONFLICT(date) DO UPDATE SET count = excluded.count", days.items())
+    _stepik_synced = _t.time()
+    return None
+
+
+def stepik_levels(c, a: str, b: str) -> dict[str, int]:
+    return {r[0]: r[1] for r in c.execute("SELECT date, count FROM stepik_daily WHERE date BETWEEN ? AND ? AND count > 0", (a, b))}
+
+
+class StepikIn(BaseModel):
+    user: str = Field(default="", max_length=200)  # id or profile link
+
+
+@app.put("/api/stepik")
+def set_stepik(body: StepikIn):
+    import re
+    m = re.search(r"(\d+)", body.user)
+    if body.user.strip() and not m:
+        raise HTTPException(400, "Нужна ссылка на профиль вида stepik.org/users/123456 или просто число")
+    uid = m.group(1) if m else ""
+    info = None
+    if uid:
+        try:
+            info = ext.stepik_user(uid)
+        except Exception:
+            raise HTTPException(502, "Stepik не отвечает, попробуйте позже")
+        if not info:
+            raise HTTPException(404, "Пользователь Stepik не найден")
+    with db.connect() as c:
+        db.set_setting(c, "stepik_user", uid)
+        if not uid:
+            c.execute("DELETE FROM stepik_daily")
+    err = sync_stepik(force=True) if uid else None
+    if err:
+        raise HTTPException(502, err)
+    converted = 0
+    if uid:
+        # an existing manual habit called "Stepik" becomes automatic (its manual marks stay in the DB)
+        with db.connect() as c:
+            converted = c.execute("UPDATE habits SET auto_kind = 'stepik', auto_value = 1 "
+                                  "WHERE auto_kind IS NULL AND lower(trim(name)) = 'stepik'").rowcount
+    return {"user": uid, "info": info, "converted": converted}
+
+
 # ---------------- habits: manual + automatic ----------------
 
 HABIT_COLS = "id, name, emoji, auto_kind, auto_target, auto_value"
@@ -52,6 +115,8 @@ def auto_dates(c, h: dict, a: str, b: str) -> set[str]:
         sql, args = "SELECT date FROM pomodoros WHERE date BETWEEN ? AND ? GROUP BY date HAVING SUM(minutes) >= ?", (a, b, v)
     elif kind == "tasks":
         sql, args = "SELECT done_on date FROM tasks WHERE done_on BETWEEN ? AND ? GROUP BY done_on HAVING COUNT(*) >= ?", (a, b, v)
+    elif kind == "stepik":
+        sql, args = "SELECT date FROM stepik_daily WHERE date BETWEEN ? AND ? AND count >= ?", (a, b, max(1, v))
     elif kind == "screen_max":
         tg = h["auto_target"] or "all"
         cond, extra = ("app = ?", (tg[4:],)) if tg.startswith("app:") else \
@@ -120,6 +185,7 @@ def screen_for(c, d: date, today: date) -> dict:
 
 @app.get("/api/day")
 def get_day(date: str | None = None):
+    st_err = sync_stepik()  # before opening our own connection: it writes in a separate one
     with db.connect() as c:
         today = db.logical_today(c)
         d = parse_date(date, c)
@@ -145,7 +211,7 @@ def get_day(date: str | None = None):
             "goals": goals_for(c, d),
             "phone_last": aw.phone_last_seen(db.split_urls(s["aw_urls"])) if d == today else None,
             "events": events,
-            "errors": screen["errors"] + cal_errors,
+            "errors": screen["errors"] + cal_errors + ([st_err] if st_err else []),
         }
 
 
@@ -171,8 +237,11 @@ def habits_year(year: int):
     with db.connect() as c:
         habits = active_habits(c)
         logs = habit_dates(c, habits, f"{year}-01-01", f"{year}-12-31")
+        levels = stepik_levels(c, f"{year}-01-01", f"{year}-12-31")
         for h in habits:
             h["dates"] = sorted(logs[h["id"]])
+            if h["auto_kind"] == "stepik":
+                h["levels"] = levels
         return {"year": year, "habits": habits}
 
 
@@ -222,7 +291,7 @@ def get_month(month: str):
 
 # ---------------- habits ----------------
 
-AUTO_KIND = r"^(pomos|focus_min|tasks|screen_max)$"
+AUTO_KIND = r"^(pomos|focus_min|tasks|screen_max|stepik)$"
 AUTO_TARGET = r"^(all|phone|pc|app:.{1,120})$"
 
 

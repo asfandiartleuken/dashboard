@@ -282,6 +282,7 @@ const autoRule = (h) => {
     case "focus_min": return `≥ ${dur(v * 60)} ${t("фокуса")}`;
     case "tasks": return LANG === "en" ? `≥ ${v} tasks done` : `≥ ${v} ${plural(v, "задача", "задачи", "задач")}`;
     case "screen_max": return `${goalName(h.auto_target || "all")} ≤ ${dur(v * 60)}`;
+    case "stepik": return LANG === "en" ? `Stepik ≥ ${v} step${v === 1 ? "" : "s"}` : `Stepik ≥ ${v} ${plural(v, "шаг", "шага", "шагов")}`;
     default: return "";
   }
 };
@@ -308,12 +309,15 @@ function renderHabits() {
 
   $("#habit-grids").innerHTML = habits.map((h) => {
     const done = new Set(h.dates);
+    const lv = h.levels; // Stepik: steps per day → 4 shades like on the profile
+    const shade = (n) => (n >= 10 ? 4 : n >= 6 ? 3 : n >= 3 ? 2 : 1);
     const info = dayInfo[h.id] || {};
     let cells = "<i class='pad'></i>".repeat(lead);
     for (let i = 0; i < nDays; i++) {
       const ds = fmtD(new Date(y, 0, 1 + i));
-      const cls = ds > state.today ? "fut" : done.has(ds) ? "on" : "";
-      cells += `<i class="${cls}${ds === state.date ? " sel" : ""}" ${ds > state.today || h.auto_kind ? "" : `data-hd="${h.id}|${ds}"`} title="${ds}"></i>`;
+      const n = lv?.[ds] || 0;
+      const cls = ds > state.today ? "fut" : done.has(ds) ? (lv && n ? `on l${shade(n)}` : "on") : lv && n ? `l${shade(n)}` : "";
+      cells += `<i class="${cls}${ds === state.date ? " sel" : ""}" ${ds > state.today || h.auto_kind ? "" : `data-hd="${h.id}|${ds}"`} title="${ds}${lv ? ` · ${n} ${LANG === "en" ? "steps" : plural(n, "шаг", "шага", "шагов")}` : ""}"></i>`;
     }
     return `<div class="habit">
       <div class="habit-name">
@@ -457,7 +461,26 @@ async function openSettings() {
   $("#settings-error").textContent = "";
   await renderHabitAdmin();
   await renderAccess();
+  renderStepik(s.stepik_user);
   $("#settings").showModal();
+}
+
+function renderStepik(uid, info) {
+  $("#stepik-box").innerHTML = `
+    <small>${uid ? `${t("подключён")}: <b>${info?.name ? esc(info.name) + " · " : ""}stepik.org/users/${esc(uid)}</b>` : t("ссылка на профиль — активность подтянется в привычку «Stepik»")}</small>
+    <div class="row">
+      <input id="stepik-user" placeholder="https://stepik.org/users/123456" value="${uid ? `https://stepik.org/users/${esc(uid)}` : ""}">
+      <button type="button" class="ghost" id="stepik-save">${uid ? t("обновить") : t("подключить")}</button>
+    </div>`;
+  $("#stepik-save").onclick = async () => {
+    try {
+      const r = await api("/api/stepik", { method: "PUT", body: { user: $("#stepik-user").value } });
+      $("#settings-error").textContent = "";
+      renderStepik(r.user, r.info);
+      if (r.converted) $("#stepik-box small").insertAdjacentHTML("beforeend", ` · ${t("привычка «Stepik» теперь отмечается автоматически")}`);
+      await renderHabitAdmin(); load();
+    } catch (err) { $("#settings-error").textContent = err.message; }
+  };
 }
 
 async function renderAccess() {

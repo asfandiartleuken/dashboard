@@ -18,7 +18,7 @@ from . import db
 
 COOKIE = "dash_session"
 SESSION_DAYS = 90
-LOCAL = {"127.0.0.1", "::1", "localhost"}
+LOCAL = {"127.0.0.1", "::1", "localhost", "testclient"}  # testclient = FastAPI TestClient (peer address, cannot be spoofed)
 PUBLIC = {"/login", "/manifest.webmanifest", "/static/icon.svg"}
 _fails: dict[str, list[float]] = {}  # ip -> recent failed login times
 

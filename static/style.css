@@ -461,3 +461,9 @@ kbd { font: 11.5px var(--mono); background: var(--hover); border: 1px solid var(
 #task-form [name=due], #task-form select { flex: 1 1 0; min-width: 0; }
 .prefs-row { display: flex; align-items: center; gap: 4px; }
 .prefs-row .seg { flex: 1; }
+
+/* Stepik intensity (steps per day) */
+.yr-cells i.l1 { background: color-mix(in srgb, var(--yes) 35%, var(--no)); }
+.yr-cells i.l2 { background: color-mix(in srgb, var(--yes) 60%, var(--no)); }
+.yr-cells i.l3 { background: var(--yes); }
+.yr-cells i.l4 { background: color-mix(in srgb, var(--yes) 65%, #000); }
