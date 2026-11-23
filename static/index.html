@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Дашборд</title>
-  <link rel="stylesheet" href="/static/style.css?v=5">
-  <script src="/static/i18n.js?v=5"></script>
+  <link rel="stylesheet" href="/static/style.css?v=6">
+  <script src="/static/i18n.js?v=6"></script>
 </head>
 <body>
 <div class="shell">
@@ -69,6 +69,15 @@
           <span class="legend"><span><i class="sw on"></i>да</span><span><i class="sw"></i>нет</span></span>
           <form class="inline" id="habit-form">
             <input name="name" placeholder="+ новая привычка" required maxlength="80">
+            <select name="auto_kind" id="habit-kind" title="как отмечать">
+              <option value="">вручную</option>
+              <option value="pomos">авто: ≥ N помидоров</option>
+              <option value="focus_min">авто: ≥ N мин фокуса</option>
+              <option value="tasks">авто: ≥ N задач сделано</option>
+              <option value="screen_max">авто: экранное время ≤ N мин</option>
+            </select>
+            <select name="auto_target" id="habit-target" hidden></select>
+            <input name="auto_value" id="habit-value" type="number" min="1" max="1440" placeholder="N" hidden>
           </form>
         </div>
       </section>
@@ -197,7 +206,7 @@
   </form>
 </dialog>
 
-<script src="/static/app.js?v=5"></script>
-<script src="/static/pomodoro.js?v=5"></script>
+<script src="/static/app.js?v=6"></script>
+<script src="/static/pomodoro.js?v=6"></script>
 </body>
 </html>

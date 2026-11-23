@@ -274,6 +274,17 @@ async function loadWeather() {
 }
 
 // ---------- habits: one year grid per habit ----------
+const autoRule = (h) => {
+  const v = h.auto_value;
+  switch (h.auto_kind) {
+    case "pomos": return LANG === "en" ? `≥ ${v} pomodoros` : `≥ ${v} 🍅`;
+    case "focus_min": return `≥ ${dur(v * 60)} ${t("фокуса")}`;
+    case "tasks": return LANG === "en" ? `≥ ${v} tasks done` : `≥ ${v} ${plural(v, "задача", "задачи", "задач")}`;
+    case "screen_max": return `${goalName(h.auto_target || "all")} ≤ ${dur(v * 60)}`;
+    default: return "";
+  }
+};
+
 function renderHabits() {
   const y = state.year;
   $("#year-label").textContent = y;
@@ -301,12 +312,14 @@ function renderHabits() {
     for (let i = 0; i < nDays; i++) {
       const ds = fmtD(new Date(y, 0, 1 + i));
       const cls = ds > state.today ? "fut" : done.has(ds) ? "on" : "";
-      cells += `<i class="${cls}${ds === state.date ? " sel" : ""}" ${ds > state.today ? "" : `data-hd="${h.id}|${ds}"`} title="${ds}"></i>`;
+      cells += `<i class="${cls}${ds === state.date ? " sel" : ""}" ${ds > state.today || h.auto_kind ? "" : `data-hd="${h.id}|${ds}"`} title="${ds}"></i>`;
     }
     return `<div class="habit">
       <div class="habit-name">
-        <button class="${info.done ? "on" : ""}" data-habit="${h.id}" title="${t("Отметить за")} ${state.date}">${info.done ? "✓" : ""}</button>
-        <span>${esc(h.emoji)} ${esc(h.name)}${info.streak > 1 ? ` <span class="streak">· ${info.streak} ${t("дн")}</span>` : ""}</span>
+        ${h.auto_kind
+          ? `<button class="auto ${info.done ? "on" : ""}" disabled title="${t("отмечается автоматически")}: ${esc(autoRule(h))}">${info.done ? "✓" : "⚡"}</button>`
+          : `<button class="${info.done ? "on" : ""}" data-habit="${h.id}" title="${t("Отметить за")} ${state.date}">${info.done ? "✓" : ""}</button>`}
+        <span>${esc(h.emoji)} ${esc(h.name)}${h.auto_kind ? ` <span class="auto-rule">${esc(autoRule(h))}</span>` : ""}${info.streak > 1 ? ` <span class="streak">· ${info.streak} ${t("дн")}</span>` : ""}</span>
       </div>
       <div class="yr"><div class="yr-inner" style="--weeks:${weeks}">
         <div class="yr-months">${months}</div>
@@ -507,9 +520,23 @@ function bind() {
   };
   $("#habit-form").onsubmit = async (e) => {
     e.preventDefault(); const v = formJSON(e.target);
-    await api("/api/habits", { method: "POST", body: { name: v.name } });
-    e.target.reset(); load();
+    const body = { name: v.name };
+    if (v.auto_kind) {
+      if (!Number(v.auto_value)) { e.target.auto_value.focus(); return; }
+      Object.assign(body, { auto_kind: v.auto_kind, auto_value: Number(v.auto_value), auto_target: v.auto_kind === "screen_max" ? v.auto_target : null });
+    }
+    try { await api("/api/habits", { method: "POST", body }); } catch (err) { alert(err.message); return; }
+    e.target.reset(); syncHabitForm(); load();
   };
+  const syncHabitForm = () => {
+    const k = $("#habit-kind").value;
+    $("#habit-value").hidden = !k;
+    $("#habit-value").placeholder = k === "screen_max" || k === "focus_min" ? t("мин") : "N";
+    $("#habit-target").hidden = k !== "screen_max";
+    if (k === "screen_max") $("#habit-target").innerHTML = $("#goal-target").innerHTML;
+  };
+  $("#habit-kind").onchange = syncHabitForm;
+  $("#habit-value").onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); $("#habit-form").requestSubmit(); } };
 
   document.addEventListener("click", async (e) => {
     const pt = e.target.closest("[data-pomo-task]");

@@ -33,14 +33,54 @@ def many(c, sql, *args):
     return [dict(r) for r in c.execute(sql, args)]
 
 
+# ---------------- habits: manual + automatic ----------------
+
+HABIT_COLS = "id, name, emoji, auto_kind, auto_target, auto_value"
+
+
+def auto_dates(c, h: dict, a: str, b: str) -> set[str]:
+    """Days in [a, b] on which an automatic habit was met, computed from the dashboard's own data."""
+    kind, v = h["auto_kind"], h["auto_value"] or 0
+    if kind == "pomos":
+        sql, args = "SELECT date FROM pomodoros WHERE date BETWEEN ? AND ? GROUP BY date HAVING COUNT(*) >= ?", (a, b, v)
+    elif kind == "focus_min":
+        sql, args = "SELECT date FROM pomodoros WHERE date BETWEEN ? AND ? GROUP BY date HAVING SUM(minutes) >= ?", (a, b, v)
+    elif kind == "tasks":
+        sql, args = "SELECT done_on date FROM tasks WHERE done_on BETWEEN ? AND ? GROUP BY done_on HAVING COUNT(*) >= ?", (a, b, v)
+    elif kind == "screen_max":
+        tg = h["auto_target"] or "all"
+        cond, extra = ("app = ?", (tg[4:],)) if tg.startswith("app:") else \
+            ("device = 'phone'", ()) if tg == "phone" else ("device LIKE 'pc:%'", ()) if tg == "pc" else ("1", ())
+        # a day counts once it is over (today can still go over the limit) and only if there is data for it
+        today = db.logical_today(c).isoformat()
+        sql = (f"SELECT date FROM screen_daily WHERE date BETWEEN ? AND ? AND date < ? GROUP BY date "
+               f"HAVING COALESCE(SUM(CASE WHEN {cond} THEN seconds END), 0) <= ?")
+        args = (a, b, today, *extra, v * 60)
+    else:
+        return set()
+    return {r[0] for r in c.execute(sql, args)}
+
+
+def habit_dates(c, habits: list[dict], a: str, b: str) -> dict[int, set[str]]:
+    out: dict[int, set[str]] = {h["id"]: set() for h in habits}
+    for r in c.execute("SELECT habit_id, date FROM habit_log WHERE date BETWEEN ? AND ?", (a, b)):
+        if r["habit_id"] in out:
+            out[r["habit_id"]].add(r["date"])
+    for h in habits:
+        if h["auto_kind"]:
+            out[h["id"]] = auto_dates(c, h, a, b)
+    return out
+
+
+def active_habits(c) -> list[dict]:
+    return many(c, f"SELECT {HABIT_COLS} FROM habits WHERE archived = 0 ORDER BY position, id")
+
+
 # ---------------- day view ----------------
 
 def habits_for(c, d: date) -> list[dict]:
-    habits = many(c, "SELECT id, name, emoji FROM habits WHERE archived = 0 ORDER BY position, id")
-    since = (d - timedelta(days=400)).isoformat()
-    logs: dict[int, set[str]] = {}
-    for r in c.execute("SELECT habit_id, date FROM habit_log WHERE date >= ?", (since,)):
-        logs.setdefault(r["habit_id"], set()).add(r["date"])
+    habits = active_habits(c)
+    logs = habit_dates(c, habits, (d - timedelta(days=400)).isoformat(), d.isoformat())
     for h in habits:
         done = logs.get(h["id"], set())
         h["done"] = d.isoformat() in done
@@ -124,13 +164,10 @@ def get_week(date: str | None = None, device: str = "all"):
 @app.get("/api/habits/year")
 def habits_year(year: int):
     with db.connect() as c:
-        habits = many(c, "SELECT id, name, emoji FROM habits WHERE archived = 0 ORDER BY position, id")
-        logs: dict[int, list[str]] = {}
-        for r in c.execute("SELECT habit_id, date FROM habit_log WHERE date BETWEEN ? AND ?",
-                           (f"{year}-01-01", f"{year}-12-31")):
-            logs.setdefault(r["habit_id"], []).append(r["date"])
+        habits = active_habits(c)
+        logs = habit_dates(c, habits, f"{year}-01-01", f"{year}-12-31")
         for h in habits:
-            h["dates"] = logs.get(h["id"], [])
+            h["dates"] = sorted(logs[h["id"]])
         return {"year": year, "habits": habits}
 
 
@@ -150,8 +187,12 @@ def get_month(month: str):
             for r in rows:
                 days.setdefault(r["date"], {})[key] = r["v"]
 
-        put(c.execute("SELECT date, COUNT(*) v FROM habit_log l JOIN habits h ON h.id = l.habit_id "
-                      "WHERE h.archived = 0 AND date BETWEEN ? AND ? GROUP BY date", (a, b)), "habits")
+        hs = active_habits(c)
+        per_day: dict[str, int] = {}
+        for ds in habit_dates(c, hs, a, b).values():
+            for x in ds:
+                per_day[x] = per_day.get(x, 0) + 1
+        put(({"date": k, "v": v} for k, v in per_day.items()), "habits")
         put(c.execute("SELECT date, SUM(seconds) v FROM screen_daily WHERE device = 'phone' "
                       "AND date BETWEEN ? AND ? GROUP BY date", (a, b)), "phone")
         put(c.execute("SELECT date, SUM(seconds) v FROM screen_daily WHERE device LIKE 'pc:%' "
@@ -176,9 +217,16 @@ def get_month(month: str):
 
 # ---------------- habits ----------------
 
+AUTO_KIND = r"^(pomos|focus_min|tasks|screen_max)$"
+AUTO_TARGET = r"^(all|phone|pc|app:.{1,120})$"
+
+
 class HabitIn(BaseModel):
     name: str = Field(min_length=1, max_length=80)
     emoji: str = Field(default="", max_length=8)
+    auto_kind: str | None = Field(default=None, pattern=AUTO_KIND)
+    auto_target: str | None = Field(default=None, pattern=AUTO_TARGET)
+    auto_value: int | None = Field(default=None, ge=1, le=24 * 60)
 
 
 class HabitPatch(BaseModel):
@@ -186,6 +234,10 @@ class HabitPatch(BaseModel):
     emoji: str | None = Field(default=None, max_length=8)
     archived: bool | None = None
     position: int | None = None
+    auto_kind: str | None = Field(default=None, pattern=AUTO_KIND)
+    auto_target: str | None = Field(default=None, pattern=AUTO_TARGET)
+    auto_value: int | None = Field(default=None, ge=1, le=24 * 60)
+    manual: bool = False  # true = turn an automatic habit back into a manual one
 
 
 class DateIn(BaseModel):
@@ -196,8 +248,12 @@ class DateIn(BaseModel):
 def add_habit(h: HabitIn):
     with db.connect() as c:
         pos = c.execute("SELECT COALESCE(MAX(position), 0) + 1 FROM habits").fetchone()[0]
-        cur = c.execute("INSERT INTO habits(name, emoji, position, created) VALUES (?, ?, ?, ?)",
-                        (h.name.strip(), h.emoji.strip(), pos, datetime.now().isoformat()))
+        if h.auto_kind and not h.auto_value:
+            raise HTTPException(400, "auto_value is required for an automatic habit")
+        cur = c.execute("INSERT INTO habits(name, emoji, position, created, auto_kind, auto_target, auto_value) "
+                        "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                        (h.name.strip(), h.emoji.strip(), pos, datetime.now().isoformat(),
+                         h.auto_kind, h.auto_target if h.auto_kind == "screen_max" else None, h.auto_value if h.auto_kind else None))
         return {"id": cur.lastrowid}
 
 
@@ -209,7 +265,9 @@ def list_habits():
 
 @app.patch("/api/habits/{hid}")
 def patch_habit(hid: int, p: HabitPatch):
-    fields = {k: (int(v) if isinstance(v, bool) else v) for k, v in p.model_dump(exclude_none=True).items()}
+    fields = {k: (int(v) if isinstance(v, bool) else v) for k, v in p.model_dump(exclude_none=True).items() if k != "manual"}
+    if p.manual:
+        fields.update(auto_kind=None, auto_target=None, auto_value=None)
     if fields:
         with db.connect() as c:
             sets = ", ".join(f"{k} = ?" for k in fields)
@@ -228,6 +286,8 @@ def delete_habit(hid: int):
 def toggle_habit(hid: int, body: DateIn):
     with db.connect() as c:
         d = parse_date(body.date, c).isoformat()
+        if c.execute("SELECT auto_kind FROM habits WHERE id = ?", (hid,)).fetchone()[0]:
+            raise HTTPException(409, "this habit is tracked automatically")
         if c.execute("DELETE FROM habit_log WHERE habit_id = ? AND date = ?", (hid, d)).rowcount == 0:
             c.execute("INSERT INTO habit_log(habit_id, date) VALUES (?, ?)", (hid, d))
             return {"done": True}

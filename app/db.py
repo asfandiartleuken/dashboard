@@ -96,6 +96,10 @@ def _add_column(c, table: str, col: str, decl: str) -> None:
 def init() -> None:
     with connect() as c:
         c.executescript(SCHEMA)
+        # auto habits: kind = pomos | focus_min | tasks | screen_max; target only for screen_max
+        _add_column(c, "habits", "auto_kind", "TEXT")
+        _add_column(c, "habits", "auto_target", "TEXT")
+        _add_column(c, "habits", "auto_value", "INTEGER")
         _add_column(c, "pomodoros", "task_id", "INTEGER REFERENCES tasks(id) ON DELETE SET NULL")
         for k, v in DEFAULT_SETTINGS.items():
             c.execute("INSERT OR IGNORE INTO settings(key, value) VALUES (?, ?)", (k, v))
