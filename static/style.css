@@ -371,3 +371,27 @@ h3.mini { font-size: 11px; font-weight: 500; color: var(--muted); text-transform
 .seg button { flex: 1; background: transparent; color: var(--muted); padding: 3px 6px; font-size: 11.5px; border-radius: 5px; }
 .seg button:hover { color: var(--text); }
 .seg button.on { background: var(--card); color: var(--text); box-shadow: 0 1px 3px var(--shadow); }
+
+/* ---------- tasks ↔ pomodoro ---------- */
+.pomo-badge { color: var(--muted); font-size: 11px; white-space: nowrap; }
+button.play { background: transparent; color: var(--faint); padding: 0 4px; font-size: 11px; visibility: hidden; }
+button.play:hover { color: #c8553d; }
+li:hover button.play { visibility: visible; }
+@media (hover: none) { button.play { visibility: visible; } }
+
+/* ---------- screen time goals ---------- */
+.goals { list-style: none; margin: 4px 0 12px; padding: 0; display: flex; flex-direction: column; gap: 14px; }
+.goal-top { display: flex; align-items: center; gap: 8px; font-size: 12.5px; }
+.goal-top .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.goals .sq { width: 9px; height: 9px; border-radius: 2px; flex: none; }
+.val.over { color: var(--bad); font-weight: 600; }
+.val small { color: var(--muted); font-weight: 400; }
+.gbar { height: 6px; background: var(--hover); border-radius: 3px; margin: 6px 0 5px; overflow: hidden; }
+.gbar i { display: block; height: 100%; background: var(--yes); border-radius: 3px; }
+.gbar i.over { background: var(--bad); }
+.gdays { display: flex; gap: 4px; }
+.gdays i { width: 10px; height: 10px; border-radius: 2px; background: var(--no); }
+.gdays i.ok { background: var(--yes); }
+.gdays i.bad { background: var(--bad); }
+#goal-form select { flex: 1; min-width: 0; }
+#goal-form input { width: 7.5em; flex: none; }

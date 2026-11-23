@@ -25,7 +25,9 @@ const EN = {
   // screen time / apps
   "экранное время": "screen time", "топ приложений": "top apps", "всё": "all", "💻 ноутбук": "💻 laptop",
   "📱 телефон": "📱 phone", "другое": "other", "эта неделя": "this week", "всего": "total",
-  "цвета — как в топе приложений": "colors match top apps", "нет данных": "no data",
+  "цвета — как в топе приложений": "colors match top apps", "нет данных": "no data", "лимиты": "limits", "лимит": "limit", "мин/день": "min/day",
+  "всё экранное время": "all screen time", "задай дневной лимит ниже": "set a daily limit below",
+  "превышено": "over the limit", "всё в норме": "all within limits", "телефон обновлён": "phone updated",
   "За этот день данных нет.": "No data for this day.", "Экранное время за 7 дней": "Screen time for 7 days",
   // weather
   "погода": "weather", "сейчас": "now", "условия": "conditions", "макс": "max", "мин": "min",
@@ -38,7 +40,7 @@ const EN = {
   // tasks
   "задачи": "tasks", "+ новая задача": "+ new task", "Срок": "Due date", "открыто": "open", "сделано": "done",
   "сегодня": "today", "Удалить": "Delete", "задач нет": "no tasks", "просрочено": "overdue",
-  "предстоящие": "upcoming", "без срока": "no due date",
+  "предстоящие": "upcoming", "без срока": "no due date", "помидоров на задачу": "pomodoros on this task", "Запустить помодоро для задачи": "Start a pomodoro for this task",
   // calendar
   "календарь": "calendar", "событий нет": "no events", "весь день": "all day", "ещё": "more",
   "календарь не подключён — добавь iCal-ссылку в настройках": "calendar not connected — add an iCal link in settings",

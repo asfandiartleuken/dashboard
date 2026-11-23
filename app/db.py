@@ -48,6 +48,11 @@ CREATE TABLE IF NOT EXISTS screen_daily (
     seconds REAL NOT NULL,
     PRIMARY KEY (date, device, app)
 );
+CREATE TABLE IF NOT EXISTS screen_goals (
+    id        INTEGER PRIMARY KEY,
+    target    TEXT NOT NULL UNIQUE,  -- 'all' | 'phone' | 'pc' | 'app:<name>'
+    limit_min INTEGER NOT NULL
+);
 DROP TABLE IF EXISTS meals;
 DROP TABLE IF EXISTS workouts;
 DROP TABLE IF EXISTS sleep;
@@ -82,9 +87,16 @@ def connect():
         conn.close()
 
 
+def _add_column(c, table: str, col: str, decl: str) -> None:
+    """Tiny migration: add a column to an existing table if it is missing."""
+    if col not in {r["name"] for r in c.execute(f"PRAGMA table_info({table})")}:
+        c.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
+
+
 def init() -> None:
     with connect() as c:
         c.executescript(SCHEMA)
+        _add_column(c, "pomodoros", "task_id", "INTEGER REFERENCES tasks(id) ON DELETE SET NULL")
         for k, v in DEFAULT_SETTINGS.items():
             c.execute("INSERT OR IGNORE INTO settings(key, value) VALUES (?, ?)", (k, v))
         c.execute("DELETE FROM settings WHERE key IN ('kcal_target', 'protein_target')")

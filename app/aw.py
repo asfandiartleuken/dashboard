@@ -97,6 +97,28 @@ def screen_for_period(urls: list[str], start: datetime, end: datetime) -> tuple[
     return result, errors
 
 
+def phone_last_seen(urls: list[str]) -> str | None:
+    """End time (ISO, UTC) of the newest phone event across all servers, or None if there is no phone bucket."""
+    last = None
+    with httpx.Client(timeout=5) as client:
+        for base in urls:
+            try:
+                buckets = client.get(f"{base.rstrip('/')}/api/0/buckets/").json()
+            except Exception:
+                continue
+            for bid, b in buckets.items():
+                is_android = "android" in bid.lower() or "android" in (b.get("client") or "").lower()
+                if not is_android or b.get("type") != "currentwindow":
+                    continue
+                try:
+                    end = client.get(f"{base.rstrip('/')}/api/0/buckets/{bid}").json().get("metadata", {}).get("end")
+                except Exception:
+                    continue
+                if end and (last is None or end > last):
+                    last = end
+    return last
+
+
 # ---------- categories for the activity chart ----------
 # Matched as substrings of the lower-cased app name (desktop WM class or Android app label).
 CATEGORIES: list[tuple[str, tuple[str, ...]]] = [

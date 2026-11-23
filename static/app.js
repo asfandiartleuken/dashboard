@@ -43,6 +43,14 @@ const dur = (sec) => {
 const plural = (n, a, b, c) => {
   if (LANG === "en") { const e = EN_PLURAL[a]; return e ? e[n === 1 ? 0 : 1] : a; }
   const m10 = n % 10, m100 = n % 100; return m10 === 1 && m100 !== 11 ? a : m10 >= 2 && m10 <= 4 && (m100 < 10 || m100 >= 20) ? b : c; };
+// hours since the newest phone event (only known when viewing today)
+const PHONE_STALE_H = 12;
+const phoneAgeH = () => (state.day?.phone_last ? (Date.now() - new Date(state.day.phone_last)) / 36e5 : null);
+const ago = (h, bare = false) => {
+  const [n, u] = h < 1 ? [Math.max(1, Math.round(h * 60)), LANG === "en" ? "min" : "мин"]
+    : h < 48 ? [Math.round(h), LANG === "en" ? "h" : "ч"] : [Math.round(h / 24), LANG === "en" ? "d" : "дн"];
+  return bare ? `${n} ${u}` : LANG === "en" ? `${n} ${u} ago` : `${n} ${u} назад`;
+};
 const sundayOf = (s) => { const d = parseD(s); d.setDate(d.getDate() + ((7 - d.getDay()) % 7)); return fmtD(d); };
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 const season = (m) => (m <= 1 || m === 11 ? "❄" : m <= 4 ? "✿" : m <= 7 ? "☀" : "🍂");
@@ -79,11 +87,18 @@ function render() {
   $("#next").disabled = d.date >= d.today;
 
   const errs = $("#errors");
-  errs.hidden = !d.errors.length;
-  errs.innerHTML = d.errors.map(esc).join("<br>");
+  const msgs = [...d.errors];
+  const age = phoneAgeH();
+  if (age != null && age >= PHONE_STALE_H) {
+    msgs.push(LANG === "en"
+      ? `📱 phone data hasn't updated for ${ago(age)} — check ActivityWatch (Sync) and Syncthing on the phone`
+      : `📱 данные с телефона не обновлялись ${ago(age, true)} — проверьте ActivityWatch (Sync) и Syncthing на телефоне`);
+  }
+  errs.hidden = !msgs.length;
+  errs.innerHTML = msgs.map(esc).join("<br>");
 
   buildColors();
-  renderActivity(); renderApps(); renderHabits(); renderTasks(); renderEvents();
+  renderActivity(); renderApps(); renderGoals(); renderHabits(); renderTasks(); renderEvents();
 }
 
 // ---------- activity chart (Mon–Sun week, stacked by category) ----------
@@ -193,14 +208,43 @@ function renderApps() {
     $("#apps").innerHTML = `<li class="hint">${t("За этот день данных нет.")}</li>`;
     return;
   }
-  $("#apps-sub").textContent = `${t("всего")} ${dur(total)}`;
+  const age = phoneAgeH();
+  $("#apps-sub").textContent = `${t("всего")} ${dur(total)}` + (age != null && state.device !== "pc" ? ` · 📱 ${ago(age)}` : "");
+  $("#apps-sub").title = age != null ? `${t("телефон обновлён")}: ${new Date(state.day.phone_last).toLocaleString(LOC)}` : "";
   $("#apps-bar").innerHTML = apps.map(([a, s]) =>
     `<i style="width:${(s / total * 100).toFixed(2)}%;background:${colorOf(a)}" data-tip="${esc(a)} · ${dur(s)}" data-tip-color="${colorOf(a)}"></i>`).join("");
   const showDev = state.device === "all";
   $("#apps").innerHTML = apps.map(([a, s, k]) => `<li>
     <i class="sq" style="background:${colorOf(a)}"></i>
     <span class="name" title="${esc(a)}">${esc(a)}${showDev ? ` <span class="dev">${k === "phone" ? "📱" : "💻"}</span>` : ""}</span>
-    <span class="val">${dur(s)}</span></li>`).join("");
+    ${(() => { const g = goalForApp(a); return g ? `<span class="val ${s > g.limit_min * 60 ? "over" : ""}" title="${t("лимит")} ${dur(g.limit_min * 60)}">${dur(s)} <small>/ ${dur(g.limit_min * 60)}</small></span>` : `<span class="val">${dur(s)}</span>`; })()}</li>`).join("");
+}
+
+// ---------- screen time goals (daily limits) ----------
+const goalName = (tg) => tg === "all" ? t("всё экранное время") : tg === "phone" ? t("📱 телефон") : tg === "pc" ? t("💻 ноутбук") : tg.slice(4);
+const goalForApp = (a) => (state.day.goals || []).find((g) => g.target === `app:${a}`);
+
+function renderGoals() {
+  const goals = state.day.goals || [];
+  const over = goals.filter((g) => g.used > g.limit_min * 60).length;
+  $("#goals-sub").textContent = !goals.length ? t("задай дневной лимит ниже")
+    : over ? `${t("превышено")}: ${over} / ${goals.length}` : `${t("всё в норме")} ✓`;
+  $("#goals").innerHTML = goals.map((g) => {
+    const lim = g.limit_min * 60, pct = Math.min(100, (g.used / lim) * 100), bad = g.used > lim;
+    const color = g.target.startsWith("app:") ? colorOf(g.target.slice(4)) : "var(--c-browsing)";
+    const dots = g.days.map((x) => `<i class="${x.ok == null ? "" : x.ok ? "ok" : "bad"}" title="${parseD(x.date).toLocaleDateString(LOC, { weekday: "short", day: "numeric" })}${x.used != null ? " · " + dur(x.used) : ""}"></i>`).join("");
+    return `<li>
+      <div class="goal-top"><i class="sq" style="background:${color}"></i><span class="grow">${esc(goalName(g.target))}</span>
+        <span class="val ${bad ? "over" : ""}">${dur(g.used)} / ${dur(lim)}</span>
+        <button class="x" data-del-goal="${g.id}" title="${t("Удалить")}">×</button></div>
+      <div class="gbar"><i class="${bad ? "over" : ""}" style="width:${pct}%"></i></div>
+      <div class="gdays" title="${t("последние 7 дней")}">${dots}</div></li>`;
+  }).join("");
+  const apps = [...new Set([...dayApps().list.map(([a]) => a), ...Object.keys(state.colors)])].slice(0, 30);
+  const keep = $("#goal-target").value;
+  $("#goal-target").innerHTML = [["all", goalName("all")], ["phone", goalName("phone")], ["pc", goalName("pc")]]
+    .concat(apps.map((a) => [`app:${a}`, a])).map(([v, l]) => `<option value="${esc(v)}">${esc(l)}</option>`).join("");
+  if (keep) $("#goal-target").value = keep;
 }
 
 // ---------- weather ----------
@@ -287,9 +331,11 @@ function renderTasks() {
       const lbl = t.due === date ? tr("сегодня") : parseD(t.due).toLocaleDateString(LOC, { day: "numeric", month: "short" });
       badge = `<span class="badge ${t.due < date ? "over" : ""}">${lbl}</span>`;
     }
+    const pomo = t.pomos ? `<span class="pomo-badge" title="${tr("помидоров на задачу")}: ${t.pomos} · ${dur(t.pomo_min * 60)}">🍅 ${t.pomos}${big ? ` · ${dur(t.pomo_min * 60)}` : ""}</span>` : "";
+    const play = t.done_on ? "" : `<button class="play" data-pomo-task="${t.id}" title="${tr("Запустить помодоро для задачи")}">▶</button>`;
     return `<li class="${t.done_on ? "done" : ""}">
       <input type="checkbox" data-task="${t.id}" ${t.done_on ? "checked" : ""}>
-      <span class="grow">${esc(t.title)}</span>${badge}
+      <span class="grow">${esc(t.title)}</span>${pomo}${badge}${play}
       <button class="x" data-del-task="${t.id}" title="${tr("Удалить")}">×</button></li>`;
   };
   if (!tasks.length) { $("#tasks").innerHTML = `<li class="empty">${t("задач нет")}</li>`; return; }
@@ -454,6 +500,11 @@ function bind() {
     e.target.reset(); load();
   };
   $("#task-form").due.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); $("#task-form").requestSubmit(); } });
+  $("#goal-form").onsubmit = async (e) => {
+    e.preventDefault(); const v = formJSON(e.target);
+    await api("/api/goals", { method: "POST", body: { target: v.target, limit_min: Number(v.limit) } });
+    e.target.limit.value = ""; load();
+  };
   $("#habit-form").onsubmit = async (e) => {
     e.preventDefault(); const v = formJSON(e.target);
     await api("/api/habits", { method: "POST", body: { name: v.name } });
@@ -461,11 +512,18 @@ function bind() {
   };
 
   document.addEventListener("click", async (e) => {
-    const t = e.target.closest("[data-habit],[data-hd],[data-bar],[data-dev],[data-del-task],[data-tab],[data-day],[data-archive],[data-del-habit]");
+    const pt = e.target.closest("[data-pomo-task]");
+    if (pt) {
+      const task = state.day.tasks.find((x) => String(x.id) === pt.dataset.pomoTask);
+      if (task) window.pomoForTask?.(task.id, task.title);
+      return;
+    }
+    const t = e.target.closest("[data-habit],[data-hd],[data-bar],[data-dev],[data-del-task],[data-del-goal],[data-tab],[data-day],[data-archive],[data-del-habit]");
     if (!t) return;
     const ds = t.dataset;
     if (ds.habit) await api(`/api/habits/${ds.habit}/toggle`, { method: "POST", body: { date: state.date } });
     else if (ds.hd) { const [id, d] = ds.hd.split("|"); await api(`/api/habits/${id}/toggle`, { method: "POST", body: { date: d } }); }
+    else if (ds.delGoal) await api(`/api/goals/${ds.delGoal}`, { method: "DELETE" });
     else if (ds.delTask) await api(`/api/tasks/${ds.delTask}`, { method: "DELETE" });
     else if (ds.dev) { setDevice(ds.dev); return; }
     else if (ds.bar) { goto(ds.bar, true); return; }

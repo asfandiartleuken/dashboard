@@ -8,11 +8,11 @@
     short: { name: t("перерыв"), color: "#2fb24c" },
     long: { name: t("длинный перерыв"), color: "#2f6db5" },
   };
-  const KEYS = ["mode", "running", "endsAt", "remaining", "startedAt", "done", "doneDate", "label"];
+  const KEYS = ["mode", "running", "endsAt", "remaining", "startedAt", "done", "doneDate", "label", "taskId"];
   const P = {
     cfg: { focus: 25, short: 5, long: 15, every: 4, autostart: false },
     mode: "focus", running: false, endsAt: null, remaining: null, startedAt: null,
-    done: 0, doneDate: null, label: "",
+    done: 0, doneDate: null, label: "", taskId: null,
   };
   const CIRC = 2 * Math.PI * 118;
 
@@ -76,9 +76,10 @@
     if (!early) alarm(finished);
     if (finished === "focus") {
       try {
-        await api("/api/pomodoros", { method: "POST", body: { started: startedAt || new Date().toISOString(), minutes, label: P.label } });
+        await api("/api/pomodoros", { method: "POST", body: { started: startedAt || new Date().toISOString(), minutes, label: P.label, task_id: P.taskId } });
       } catch (e) { console.error("pomodoro log failed", e); }
       loadStats();
+      if (P.taskId && typeof load === "function") load(); // refresh 🍅 counters on tasks
     }
     if (P.cfg.autostart && !early) start();
   }
@@ -186,7 +187,13 @@
     };
     const lbl = $("#pomo-label");
     lbl.value = P.label;
-    lbl.oninput = () => { P.label = lbl.value; save(); render(); };
+    lbl.oninput = () => {
+      P.label = lbl.value;
+      // typing/choosing an open task's exact title links the session to that task
+      const tasks = (typeof state !== "undefined" && state.day?.tasks) || [];
+      P.taskId = tasks.find((x) => !x.done_on && x.title === lbl.value.trim())?.id ?? null;
+      save(); render();
+    };
     lbl.onfocus = fillTasks;
     $("#pomo-cfg").onchange = saveCfg;
     $("#pomo-sessions").onclick = async (e) => {
@@ -203,6 +210,16 @@
     window.addEventListener("storage", (e) => { if (e.key === "pomo") { restore(); $("#pomo-label").value = P.label; render(); } });
     window.addEventListener("hashchange", () => { if (location.hash === "#pomodoro") { loadStats(); fillTasks(); } });
   }
+
+  // "▶" on a task: switch to the timer, label it with the task and start focusing
+  window.pomoForTask = (id, title) => {
+    if ((P.running || P.remaining != null) && P.taskId !== id && !confirm(t("Сбросить текущий таймер?"))) return;
+    if (P.taskId !== id || P.mode !== "focus") reset("focus");
+    Object.assign(P, { label: title, taskId: id });
+    $("#pomo-label").value = title;
+    location.hash = "#pomodoro";
+    start();
+  };
 
   (async function init() {
     restore();

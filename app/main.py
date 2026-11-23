@@ -90,11 +90,15 @@ def get_day(date: str | None = None):
             "habits": habits_for(c, d),
             "tasks": many(
                 c,
-                "SELECT * FROM tasks WHERE done_on IS NULL OR done_on = ? "
-                "ORDER BY done_on IS NOT NULL, due IS NULL, due, id",
+                "SELECT t.*, COUNT(p.id) pomos, COALESCE(SUM(p.minutes), 0) pomo_min "
+                "FROM tasks t LEFT JOIN pomodoros p ON p.task_id = t.id "
+                "WHERE t.done_on IS NULL OR t.done_on = ? "
+                "GROUP BY t.id ORDER BY t.done_on IS NOT NULL, t.due IS NULL, t.due, t.id",
                 d.isoformat(),
             ),
             "screen": screen,
+            "goals": goals_for(c, d),
+            "phone_last": aw.phone_last_seen(db.split_urls(s["aw_urls"])) if d == today else None,
             "events": events,
             "errors": screen["errors"] + cal_errors,
         }
@@ -273,12 +277,71 @@ def delete_task(tid: int):
     return {"ok": True}
 
 
+# ---------------- screen time goals (daily limits) ----------------
+
+def goal_used(c, target: str, d: str) -> float:
+    """Seconds of screen time on logical day d that count against a goal target."""
+    if target.startswith("app:"):
+        sql, args = "SELECT SUM(seconds) FROM screen_daily WHERE date = ? AND app = ?", (d, target[4:])
+    elif target == "phone":
+        sql, args = "SELECT SUM(seconds) FROM screen_daily WHERE date = ? AND device = 'phone'", (d,)
+    elif target == "pc":
+        sql, args = "SELECT SUM(seconds) FROM screen_daily WHERE date = ? AND device LIKE 'pc:%'", (d,)
+    else:
+        sql, args = "SELECT SUM(seconds) FROM screen_daily WHERE date = ?", (d,)
+    return c.execute(sql, args).fetchone()[0] or 0.0
+
+
+def goals_for(c, d: date, days: int = 7) -> list[dict]:
+    today = db.logical_today(c)
+    out = []
+    for g in many(c, "SELECT * FROM screen_goals ORDER BY id"):
+        hist = []
+        for i in range(days - 1, -1, -1):
+            x = d - timedelta(days=i)
+            if x > today:
+                hist.append({"date": x.isoformat(), "used": None, "ok": None})
+                continue
+            used = goal_used(c, g["target"], x.isoformat())
+            has_data = c.execute("SELECT 1 FROM screen_daily WHERE date = ? LIMIT 1", (x.isoformat(),)).fetchone()
+            hist.append({"date": x.isoformat(), "used": used, "ok": (used <= g["limit_min"] * 60) if has_data else None})
+        out.append({**g, "used": hist[-1]["used"] or 0.0, "days": hist})
+    return out
+
+
+class GoalIn(BaseModel):
+    target: str = Field(pattern=r"^(all|phone|pc|app:.{1,120})$")
+    limit_min: int = Field(ge=1, le=24 * 60)
+
+
+@app.get("/api/goals")
+def list_goals(date: str | None = None):
+    with db.connect() as c:
+        return goals_for(c, parse_date(date, c))
+
+
+@app.post("/api/goals")
+def add_goal(g: GoalIn):
+    with db.connect() as c:
+        c.execute("INSERT INTO screen_goals(target, limit_min) VALUES (?, ?) "
+                  "ON CONFLICT(target) DO UPDATE SET limit_min = excluded.limit_min", (g.target, g.limit_min))
+    return {"ok": True}
+
+
+@app.delete("/api/goals/{gid}")
+def delete_goal(gid: int):
+    with db.connect() as c:
+        c.execute("DELETE FROM screen_goals WHERE id = ?", (gid,))
+    return {"ok": True}
+
+
 # ---------------- pomodoro ----------------
 
 class PomodoroIn(BaseModel):
     started: datetime
     minutes: float = Field(gt=0, le=600)
     label: str = Field(default="", max_length=200)
+    task_id: int | None = None
 
 
 @app.post("/api/pomodoros")
@@ -286,8 +349,9 @@ def add_pomodoro(p: PomodoroIn):
     with db.connect() as c:
         started = p.started.astimezone() if p.started.tzinfo else p.started
         logical = (started.replace(tzinfo=None) - timedelta(hours=db.day_start_hour(c))).date()
-        cur = c.execute("INSERT INTO pomodoros(date, started, minutes, label) VALUES (?, ?, ?, ?)",
-                        (logical.isoformat(), started.isoformat(timespec="seconds"), round(p.minutes, 2), p.label.strip()))
+        task_id = p.task_id if p.task_id and c.execute("SELECT 1 FROM tasks WHERE id = ?", (p.task_id,)).fetchone() else None
+        cur = c.execute("INSERT INTO pomodoros(date, started, minutes, label, task_id) VALUES (?, ?, ?, ?, ?)",
+                        (logical.isoformat(), started.isoformat(timespec="seconds"), round(p.minutes, 2), p.label.strip(), task_id))
         return {"id": cur.lastrowid, "date": logical.isoformat()}
 
 

@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Дашборд</title>
-  <link rel="stylesheet" href="/static/style.css?v=4">
-  <script src="/static/i18n.js?v=4"></script>
+  <link rel="stylesheet" href="/static/style.css?v=5">
+  <script src="/static/i18n.js?v=5"></script>
 </head>
 <body>
 <div class="shell">
@@ -37,6 +37,16 @@
         <div class="tabs" id="apps-tabs"></div>
         <div class="stackbar" id="apps-bar"></div>
         <ul class="apps" id="apps"></ul>
+      </section>
+
+      <section class="card" id="c-goals" data-v="activity">
+        <div class="card-head"><div><h2>лимиты</h2><div class="sub" id="goals-sub"></div></div></div>
+        <ul class="goals" id="goals"></ul>
+        <form class="inline row" id="goal-form">
+          <select name="target" id="goal-target"></select>
+          <input name="limit" type="number" min="1" max="1440" placeholder="мин/день" required>
+          <button>+</button>
+        </form>
       </section>
 
       <section class="card" id="c-weather" data-v="overview">
@@ -187,7 +197,7 @@
   </form>
 </dialog>
 
-<script src="/static/app.js?v=4"></script>
-<script src="/static/pomodoro.js?v=4"></script>
+<script src="/static/app.js?v=5"></script>
+<script src="/static/pomodoro.js?v=5"></script>
 </body>
 </html>
