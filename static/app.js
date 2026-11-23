@@ -333,7 +333,6 @@ function renderHabits() {
           : `<button class="${info.done ? "on" : ""}" data-habit="${h.id}" title="${t("Отметить за")} ${state.date}">${info.done ? "✓" : ""}</button>`}
         <span class="hn-text">
           <span class="hn-title">${esc(h.emoji)} ${esc(h.name)}</span>
-          ${h.auto_kind ? `<span class="hn-meta">⚡ ${esc(autoRule(h))}</span>` : ""}
           <span class="hn-meta">${(() => {
             const total = h.dates.filter((d) => d <= state.today).length;
             const days = LANG === "en" ? `${total} day${total === 1 ? "" : "s"} in ${y}` : `${total} ${plural(total, "день", "дня", "дней")} за ${y}`;
