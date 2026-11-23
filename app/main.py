@@ -10,7 +10,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import auth, aw, db, ext, snapshot
+from . import auth, aw, coding, db, ext, snapshot
 
 STATIC = Path(__file__).resolve().parent.parent / "static"
 app = FastAPI(title="Dashboard")
@@ -38,67 +38,90 @@ def many(c, sql, *args):
     return [dict(r) for r in c.execute(sql, args)]
 
 
-# ---------------- Stepik ----------------
+# ---------------- coding / learning platforms (Stepik, Codeforces, LeetCode) ----------------
 
-_stepik_synced = 0.0
+_synced: dict[str, float] = {}
+PLATFORMS = tuple(coding.SOURCES)
 
 
-def sync_stepik(force: bool = False) -> str | None:
-    """Pull the Stepik activity calendar into stepik_daily (at most every 15 min). Returns an error text or None."""
-    global _stepik_synced
+def sync_platforms(force: str | None = None) -> list[str]:
+    """Pull daily activity of every connected platform into ext_daily (each at most every 15 min).
+    `force` = name of a platform to refresh right now. Returns error texts."""
     import time as _t
     with db.connect() as c:
-        uid = db.get_settings(c).get("stepik_user", "")
-    if not uid or (not force and _t.time() - _stepik_synced < 900):
-        return None
-    try:
-        days = ext.stepik_activity(uid)
-    except Exception as e:
-        return f"Stepik: {e.__class__.__name__}"
-    with db.connect() as c:
-        c.executemany("INSERT INTO stepik_daily(date, count) VALUES (?, ?) "
-                      "ON CONFLICT(date) DO UPDATE SET count = excluded.count", days.items())
-    _stepik_synced = _t.time()
-    return None
-
-
-def stepik_levels(c, a: str, b: str) -> dict[str, int]:
-    return {r[0]: r[1] for r in c.execute("SELECT date, count FROM stepik_daily WHERE date BETWEEN ? AND ? AND count > 0", (a, b))}
-
-
-class StepikIn(BaseModel):
-    user: str = Field(default="", max_length=200)  # id or profile link
-
-
-@app.put("/api/stepik")
-def set_stepik(body: StepikIn):
-    import re
-    m = re.search(r"(\d+)", body.user)
-    if body.user.strip() and not m:
-        raise HTTPException(400, "Нужна ссылка на профиль вида stepik.org/users/123456 или просто число")
-    uid = m.group(1) if m else ""
-    info = None
-    if uid:
+        st = db.get_settings(c)
+        dsh = db.day_start_hour(c)
+    errors = []
+    for src, meta in coding.SOURCES.items():
+        user = st.get(meta["setting"], "")
+        if not user or (force != src and _t.time() - _synced.get(src, 0) < 900):
+            continue
+        _synced[src] = _t.time()  # also on failure: don't hammer a site that is down
         try:
-            info = ext.stepik_user(uid)
-        except Exception:
-            raise HTTPException(502, "Stepik не отвечает, попробуйте позже")
-        if not info:
-            raise HTTPException(404, "Пользователь Stepik не найден")
-    with db.connect() as c:
-        db.set_setting(c, "stepik_user", uid)
-        if not uid:
-            c.execute("DELETE FROM stepik_daily")
-    err = sync_stepik(force=True) if uid else None
-    if err:
-        raise HTTPException(502, err)
-    converted = 0
-    if uid:
-        # an existing manual habit called "Stepik" becomes automatic (its manual marks stay in the DB)
+            days = coding.fetch(src, user, dsh)
+        except Exception as e:
+            errors.append(f"{src}: {e.__class__.__name__}")
+            continue
         with db.connect() as c:
-            converted = c.execute("UPDATE habits SET auto_kind = 'stepik', auto_value = 1 "
-                                  "WHERE auto_kind IS NULL AND lower(trim(name)) = 'stepik'").rowcount
-    return {"user": uid, "info": info, "converted": converted}
+            c.execute("DELETE FROM ext_daily WHERE source = ? AND date >= ?", (src, min(days) if days else "9999"))
+            c.executemany("INSERT INTO ext_daily(source, date, count) VALUES (?, ?, ?) "
+                          "ON CONFLICT(source, date) DO UPDATE SET count = excluded.count",
+                          [(src, d, n) for d, n in days.items()])
+    return errors
+
+
+def platform_levels(c, src: str, a: str, b: str) -> dict[str, int]:
+    return {r[0]: r[1] for r in c.execute(
+        "SELECT date, count FROM ext_daily WHERE source = ? AND date BETWEEN ? AND ? AND count > 0", (src, a, b))}
+
+
+class PlatformIn(BaseModel):
+    user: str = Field(default="", max_length=200)  # profile link, id or handle
+
+
+@app.put("/api/platforms/{src}")
+def set_platform(src: str, body: PlatformIn):
+    if src not in coding.SOURCES:
+        raise HTTPException(404, "unknown platform")
+    try:
+        user = coding.parse_user(src, body.user)
+    except ValueError:
+        raise HTTPException(400, "Не похоже на ссылку на профиль / not a profile link")
+    name = None
+    if user:
+        try:
+            name = coding.lookup(src, user)
+        except Exception:
+            raise HTTPException(502, f"{src} не отвечает, попробуйте позже")
+        if not name:
+            raise HTTPException(404, "Пользователь не найден (или профиль скрыт)")
+    with db.connect() as c:
+        db.set_setting(c, coding.SOURCES[src]["setting"], user)
+        db.set_setting(c, f"{src}_name", name or "")
+        c.execute("DELETE FROM ext_daily WHERE source = ?", (src,))
+    errs = sync_platforms(force=src) if user else []
+    if errs:
+        raise HTTPException(502, errs[0])
+    converted = 0
+    if user:
+        # an existing manual habit named after the platform becomes automatic (manual marks stay in the DB)
+        with db.connect() as c:
+            converted = c.execute("UPDATE habits SET auto_kind = ?, auto_value = 1 "
+                                  "WHERE auto_kind IS NULL AND lower(trim(name)) = ?", (src, src)).rowcount
+    return {"user": user, "name": name, "converted": converted}
+
+
+@app.get("/api/platforms")
+def get_platforms():
+    with db.connect() as c:
+        st = db.get_settings(c)
+        out = {}
+        for src, meta in coding.SOURCES.items():
+            user = st.get(meta["setting"], "")
+            out[src] = {"user": user, "name": st.get(f"{src}_name", ""),
+                        "url": meta["profile"].format(user) if user else "",
+                        "days": c.execute("SELECT COUNT(*) FROM ext_daily WHERE source = ? AND count > 0", (src,)).fetchone()[0]}
+        return out
 
 
 # ---------------- habits: manual + automatic ----------------
@@ -115,8 +138,8 @@ def auto_dates(c, h: dict, a: str, b: str) -> set[str]:
         sql, args = "SELECT date FROM pomodoros WHERE date BETWEEN ? AND ? GROUP BY date HAVING SUM(minutes) >= ?", (a, b, v)
     elif kind == "tasks":
         sql, args = "SELECT done_on date FROM tasks WHERE done_on BETWEEN ? AND ? GROUP BY done_on HAVING COUNT(*) >= ?", (a, b, v)
-    elif kind == "stepik":
-        sql, args = "SELECT date FROM stepik_daily WHERE date BETWEEN ? AND ? AND count >= ?", (a, b, max(1, v))
+    elif kind in coding.SOURCES:
+        sql, args = "SELECT date FROM ext_daily WHERE source = ? AND date BETWEEN ? AND ? AND count >= ?", (kind, a, b, max(1, v))
     elif kind == "screen_max":
         tg = h["auto_target"] or "all"
         cond, extra = ("app = ?", (tg[4:],)) if tg.startswith("app:") else \
@@ -185,7 +208,7 @@ def screen_for(c, d: date, today: date) -> dict:
 
 @app.get("/api/day")
 def get_day(date: str | None = None):
-    st_err = sync_stepik()  # before opening our own connection: it writes in a separate one
+    st_errs = sync_platforms()  # before opening our own connection: it writes in separate ones
     with db.connect() as c:
         today = db.logical_today(c)
         d = parse_date(date, c)
@@ -211,7 +234,7 @@ def get_day(date: str | None = None):
             "goals": goals_for(c, d),
             "phone_last": aw.phone_last_seen(db.split_urls(s["aw_urls"])) if d == today else None,
             "events": events,
-            "errors": screen["errors"] + cal_errors + ([st_err] if st_err else []),
+            "errors": screen["errors"] + cal_errors + st_errs,
         }
 
 
@@ -237,11 +260,10 @@ def habits_year(year: int):
     with db.connect() as c:
         habits = active_habits(c)
         logs = habit_dates(c, habits, f"{year}-01-01", f"{year}-12-31")
-        levels = stepik_levels(c, f"{year}-01-01", f"{year}-12-31")
         for h in habits:
             h["dates"] = sorted(logs[h["id"]])
-            if h["auto_kind"] == "stepik":
-                h["levels"] = levels
+            if h["auto_kind"] in coding.SOURCES:
+                h["levels"] = platform_levels(c, h["auto_kind"], f"{year}-01-01", f"{year}-12-31")
         return {"year": year, "habits": habits}
 
 
@@ -291,7 +313,7 @@ def get_month(month: str):
 
 # ---------------- habits ----------------
 
-AUTO_KIND = r"^(pomos|focus_min|tasks|screen_max|stepik)$"
+AUTO_KIND = r"^(pomos|focus_min|tasks|screen_max|stepik|codeforces|leetcode)$"
 AUTO_TARGET = r"^(all|phone|pc|app:.{1,120})$"
 
 

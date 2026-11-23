@@ -137,25 +137,3 @@ def weather(lat: str, lon: str) -> dict:
 
     return _cached(f"wx:{lat},{lon}", 900, fetch)
 
-
-# ---------- Stepik ----------
-
-def stepik_activity(user_id: str) -> dict[str, int]:
-    """Steps solved per UTC day for the last year, from the public profile activity.
-
-    pins[0] is today (UTC), pins[1] yesterday, and so on.
-    """
-    r = httpx.get(f"https://stepik.org/api/user-activities/{int(user_id)}", timeout=15)
-    r.raise_for_status()
-    pins = r.json()["user-activities"][0]["pins"]
-    today = datetime.now(timezone.utc).date()
-    return {(today - timedelta(days=i)).isoformat(): int(n) for i, n in enumerate(pins)}
-
-
-def stepik_user(user_id: str) -> dict | None:
-    r = httpx.get(f"https://stepik.org/api/users/{int(user_id)}", timeout=15)
-    if r.status_code == 404:
-        return None
-    r.raise_for_status()
-    u = r.json()["users"][0]
-    return {"id": u["id"], "name": u.get("full_name", ""), "private": u.get("is_private", False)}

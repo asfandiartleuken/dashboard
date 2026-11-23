@@ -283,6 +283,8 @@ const autoRule = (h) => {
     case "tasks": return LANG === "en" ? `≥ ${v} tasks done` : `≥ ${v} ${plural(v, "задача", "задачи", "задач")}`;
     case "screen_max": return `${goalName(h.auto_target || "all")} ≤ ${dur(v * 60)}`;
     case "stepik": return LANG === "en" ? `Stepik ≥ ${v} step${v === 1 ? "" : "s"}` : `Stepik ≥ ${v} ${plural(v, "шаг", "шага", "шагов")}`;
+    case "codeforces": return LANG === "en" ? `Codeforces ≥ ${v} solved` : `Codeforces ≥ ${v} ${plural(v, "задача", "задачи", "задач")}`;
+    case "leetcode": return LANG === "en" ? `LeetCode ≥ ${v} submission${v === 1 ? "" : "s"}` : `LeetCode ≥ ${v} ${plural(v, "посылка", "посылки", "посылок")}`;
     default: return "";
   }
 };
@@ -310,14 +312,19 @@ function renderHabits() {
   $("#habit-grids").innerHTML = habits.map((h) => {
     const done = new Set(h.dates);
     const lv = h.levels; // Stepik: steps per day → 4 shades like on the profile
-    const shade = (n) => (n >= 10 ? 4 : n >= 6 ? 3 : n >= 3 ? 2 : 1);
+    // thresholds for the 4 shades differ per platform (Codeforces problems are "bigger" than Stepik steps)
+    const th = { codeforces: [2, 3, 5], leetcode: [2, 4, 8] }[h.auto_kind] || [3, 6, 10];
+    const shade = (n) => (n >= th[2] ? 4 : n >= th[1] ? 3 : n >= th[0] ? 2 : 1);
+    const unit = (n) => ({ codeforces: LANG === "en" ? "solved" : plural(n, "задача", "задачи", "задач"),
+      leetcode: LANG === "en" ? "submissions" : plural(n, "посылка", "посылки", "посылок") }[h.auto_kind]
+      || (LANG === "en" ? "steps" : plural(n, "шаг", "шага", "шагов")));
     const info = dayInfo[h.id] || {};
     let cells = "<i class='pad'></i>".repeat(lead);
     for (let i = 0; i < nDays; i++) {
       const ds = fmtD(new Date(y, 0, 1 + i));
       const n = lv?.[ds] || 0;
       const cls = ds > state.today ? "fut" : done.has(ds) ? (lv && n ? `on l${shade(n)}` : "on") : lv && n ? `l${shade(n)}` : "";
-      cells += `<i class="${cls}${ds === state.date ? " sel" : ""}" ${ds > state.today || h.auto_kind ? "" : `data-hd="${h.id}|${ds}"`} title="${ds}${lv ? ` · ${n} ${LANG === "en" ? "steps" : plural(n, "шаг", "шага", "шагов")}` : ""}"></i>`;
+      cells += `<i class="${cls}${ds === state.date ? " sel" : ""}" ${ds > state.today || h.auto_kind ? "" : `data-hd="${h.id}|${ds}"`} title="${ds}${lv ? ` · ${n} ${unit(n)}` : ""}"></i>`;
     }
     return `<div class="habit">
       <div class="habit-name">
@@ -461,26 +468,36 @@ async function openSettings() {
   $("#settings-error").textContent = "";
   await renderHabitAdmin();
   await renderAccess();
-  renderStepik(s.stepik_user);
+  await renderPlatforms();
   $("#settings").showModal();
 }
 
-function renderStepik(uid, info) {
-  $("#stepik-box").innerHTML = `
-    <small>${uid ? `${t("подключён")}: <b>${info?.name ? esc(info.name) + " · " : ""}stepik.org/users/${esc(uid)}</b>` : t("ссылка на профиль — активность подтянется в привычку «Stepik»")}</small>
-    <div class="row">
-      <input id="stepik-user" placeholder="https://stepik.org/users/123456" value="${uid ? `https://stepik.org/users/${esc(uid)}` : ""}">
-      <button type="button" class="ghost" id="stepik-save">${uid ? t("обновить") : t("подключить")}</button>
-    </div>`;
-  $("#stepik-save").onclick = async () => {
-    try {
-      const r = await api("/api/stepik", { method: "PUT", body: { user: $("#stepik-user").value } });
-      $("#settings-error").textContent = "";
-      renderStepik(r.user, r.info);
-      if (r.converted) $("#stepik-box small").insertAdjacentHTML("beforeend", ` · ${t("привычка «Stepik» теперь отмечается автоматически")}`);
-      await renderHabitAdmin(); load();
-    } catch (err) { $("#settings-error").textContent = err.message; }
-  };
+const PLATFORMS = {
+  stepik: { name: "Stepik", ph: "https://stepik.org/users/123456" },
+  codeforces: { name: "Codeforces", ph: "https://codeforces.com/profile/handle" },
+  leetcode: { name: "LeetCode", ph: "https://leetcode.com/u/username/" },
+};
+
+async function renderPlatforms() {
+  const ps = await api("/api/platforms");
+  $("#platforms").innerHTML = `<small>${t("ссылка на профиль — активность подтянется в привычку с тем же названием")}</small>` +
+    Object.entries(PLATFORMS).map(([k, m]) => {
+      const p = ps[k] || {};
+      return `<div class="pf">
+        <span class="pf-name">${m.name}</span>
+        <input data-pf-input="${k}" placeholder="${m.ph}" value="${esc(p.url || "")}">
+        <button type="button" class="ghost" data-pf-save="${k}">${p.user ? t("обновить") : t("подключить")}</button>
+        ${p.user ? `<span class="pf-ok" title="${esc(p.url)}">✓ ${esc(p.name || p.user)} · ${p.days} ${t("акт. дней")}</span>` : ""}
+      </div>`;
+    }).join("");
+}
+
+async function savePlatform(k) {
+  try {
+    const r = await api(`/api/platforms/${k}`, { method: "PUT", body: { user: $(`[data-pf-input="${k}"]`).value } });
+    $("#settings-error").textContent = r.converted ? `${PLATFORMS[k].name}: ${t("привычка теперь отмечается автоматически")}` : "";
+    await renderPlatforms(); await renderHabitAdmin(); load();
+  } catch (err) { $("#settings-error").textContent = err.message; }
 }
 
 async function renderAccess() {
@@ -598,6 +615,8 @@ function bind() {
   }
 
   document.addEventListener("click", async (e) => {
+    const pfb = e.target.closest("[data-pf-save]");
+    if (pfb) { savePlatform(pfb.dataset.pfSave); return; }
     const ha = e.target.closest("[data-hide-app]");
     if (ha) {
       const app = ha.dataset.hideApp;

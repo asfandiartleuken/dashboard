@@ -25,6 +25,7 @@
   --warn-line: #f0d9b5;
   --shadow: rgb(0 0 0 / .15);
   --other-app: #cfd3d8;
+  --yes-max: color-mix(in srgb, #2fb24c 65%, #000);
   color-scheme: light;
 }
 
@@ -36,6 +37,7 @@
   --c-work: #3f74c0; --c-browsing: #4f8ad0; --c-social: #79a6dc; --c-other: #3a5578;
   --on-text: #141619; --field: #15181b; --ev-bg: #22324a; --ev-fg: #a9c8f0;
   --warn-bg: #2e2716; --warn-line: #5a4a23; --shadow: rgb(0 0 0 / .5); --other-app: #4a5058;
+  --yes-max: #6fe08a;
   color-scheme: dark;
 }
 @media (prefers-color-scheme: dark) {
@@ -46,6 +48,7 @@
     --c-work: #3f74c0; --c-browsing: #4f8ad0; --c-social: #79a6dc; --c-other: #3a5578;
     --on-text: #141619; --field: #15181b; --ev-bg: #22324a; --ev-fg: #a9c8f0;
     --warn-bg: #2e2716; --warn-line: #5a4a23; --shadow: rgb(0 0 0 / .5); --other-app: #4a5058;
+    --yes-max: #6fe08a;
     color-scheme: dark;
   }
 }
@@ -466,8 +469,14 @@ kbd { font: 11.5px var(--mono); background: var(--hover); border: 1px solid var(
 .yr-cells i.l1 { background: color-mix(in srgb, var(--yes) 35%, var(--no)); }
 .yr-cells i.l2 { background: color-mix(in srgb, var(--yes) 60%, var(--no)); }
 .yr-cells i.l3 { background: var(--yes); }
-.yr-cells i.l4 { background: color-mix(in srgb, var(--yes) 65%, #000); }
+.yr-cells i.l4 { background: var(--yes-max); }
 
 #habit-form { flex: 1; justify-content: flex-end; }
 #habit-form [name=name] { flex: 1 1 12em; min-width: 8em; text-align: left; }
 #habit-form #habit-kind { flex: 0 1 auto; max-width: 16em; }
+
+/* ---------- platforms (Stepik / Codeforces / LeetCode) ---------- */
+.platforms small { display: block; color: var(--muted); margin-bottom: 8px; }
+.pf { display: grid; grid-template-columns: 6.5em minmax(0, 1fr) auto; gap: 6px 8px; align-items: center; margin-bottom: 8px; }
+.pf-name { font-size: 12.5px; }
+.pf-ok { grid-column: 2 / -1; color: var(--yes); font-size: 11px; margin-top: -3px; }

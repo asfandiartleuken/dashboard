@@ -53,9 +53,11 @@ CREATE TABLE IF NOT EXISTS screen_goals (
     target    TEXT NOT NULL UNIQUE,  -- 'all' | 'phone' | 'pc' | 'app:<name>'
     limit_min INTEGER NOT NULL
 );
-CREATE TABLE IF NOT EXISTS stepik_daily (
-    date  TEXT PRIMARY KEY,         -- UTC day (Stepik counts days in UTC)
-    count INTEGER NOT NULL          -- steps solved that day
+CREATE TABLE IF NOT EXISTS ext_daily (
+    source TEXT NOT NULL,           -- stepik | codeforces | leetcode
+    date   TEXT NOT NULL,           -- the platform's own day (UTC for Stepik/LeetCode)
+    count  INTEGER NOT NULL,        -- steps / problems / submissions that day
+    PRIMARY KEY (source, date)
 );
 DROP TABLE IF EXISTS meals;
 DROP TABLE IF EXISTS workouts;
@@ -76,6 +78,8 @@ DEFAULT_SETTINGS = {
     "pomo_every": "4",
     "pomo_autostart": "0",
     "stepik_user": "",
+    "codeforces_handle": "",
+    "leetcode_user": "",
     "hidden_apps": "Syncthing-Fork,ActivityWatch",  # service apps that are not real screen time
 }
 
@@ -103,6 +107,10 @@ def init() -> None:
     with connect() as c:
         c.executescript(SCHEMA)
         # auto habits: kind = pomos | focus_min | tasks | screen_max; target only for screen_max
+        # stepik_daily (first version) -> ext_daily
+        if c.execute("SELECT 1 FROM sqlite_master WHERE name = 'stepik_daily'").fetchone():
+            c.execute("INSERT OR IGNORE INTO ext_daily(source, date, count) SELECT 'stepik', date, count FROM stepik_daily")
+            c.execute("DROP TABLE stepik_daily")
         _add_column(c, "habits", "auto_kind", "TEXT")
         _add_column(c, "habits", "auto_target", "TEXT")
         _add_column(c, "habits", "auto_value", "INTEGER")
