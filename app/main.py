@@ -296,9 +296,30 @@ def toggle_habit(hid: int, body: DateIn):
 
 # ---------------- tasks ----------------
 
+REPEAT = r"^(daily|weekdays|weekly|monthly)$"
+
+
+def next_due(rule: str, base: date, after: date) -> date:
+    """Next occurrence of a repeating task: step from `base` until the date is later than `after`."""
+    d = base
+    while True:
+        if rule == "daily":
+            d += timedelta(days=1)
+        elif rule == "weekdays":
+            d += timedelta(days=3 if d.weekday() == 4 else 2 if d.weekday() == 5 else 1)
+        elif rule == "weekly":
+            d += timedelta(days=7)
+        else:  # monthly, keeping the day of month where possible
+            y, m = (d.year + 1, 1) if d.month == 12 else (d.year, d.month + 1)
+            d = date(y, m, min(base.day, pycal.monthrange(y, m)[1]))
+        if d > after:
+            return d
+
+
 class TaskIn(BaseModel):
     title: str = Field(min_length=1, max_length=300)
     due: str | None = None
+    repeat: str | None = Field(default=None, pattern=REPEAT)
 
 
 class TaskPatch(BaseModel):
@@ -307,13 +328,16 @@ class TaskPatch(BaseModel):
     clear_due: bool = False
     done: bool | None = None
     date: str | None = None  # which day it was completed on
+    repeat: str | None = Field(default=None, pattern=REPEAT)
+    clear_repeat: bool = False
 
 
 @app.post("/api/tasks")
 def add_task(t: TaskIn):
     with db.connect() as c:
-        cur = c.execute("INSERT INTO tasks(title, due, created) VALUES (?, ?, ?)",
-                        (t.title.strip(), t.due or None, datetime.now().isoformat()))
+        due = t.due or (db.logical_today(c).isoformat() if t.repeat else None)  # a repeating task needs a start date
+        cur = c.execute("INSERT INTO tasks(title, due, created, repeat) VALUES (?, ?, ?, ?)",
+                        (t.title.strip(), due, datetime.now().isoformat(), t.repeat))
         return {"id": cur.lastrowid}
 
 
@@ -324,9 +348,22 @@ def patch_task(tid: int, p: TaskPatch):
             c.execute("UPDATE tasks SET title = ? WHERE id = ?", (p.title.strip(), tid))
         if p.due is not None or p.clear_due:
             c.execute("UPDATE tasks SET due = ? WHERE id = ?", (None if p.clear_due else p.due, tid))
+        if p.repeat is not None or p.clear_repeat:
+            c.execute("UPDATE tasks SET repeat = ? WHERE id = ?", (None if p.clear_repeat else p.repeat, tid))
         if p.done is not None:
-            done_on = parse_date(p.date, c).isoformat() if p.done else None
+            done_day = parse_date(p.date, c)
+            done_on = done_day.isoformat() if p.done else None
             c.execute("UPDATE tasks SET done_on = ? WHERE id = ?", (done_on, tid))
+            t = c.execute("SELECT * FROM tasks WHERE id = ?", (tid,)).fetchone()
+            if t and t["repeat"]:
+                child = c.execute("SELECT id, done_on FROM tasks WHERE spawned_from = ?", (tid,)).fetchone()
+                if p.done and not child:
+                    base = date.fromisoformat(t["due"]) if t["due"] else done_day
+                    nxt = next_due(t["repeat"], base, max(done_day, base))
+                    c.execute("INSERT INTO tasks(title, due, created, repeat, spawned_from) VALUES (?, ?, ?, ?, ?)",
+                              (t["title"], nxt.isoformat(), datetime.now().isoformat(), t["repeat"], tid))
+                elif not p.done and child and not child["done_on"]:
+                    c.execute("DELETE FROM tasks WHERE id = ?", (child["id"],))  # undo: drop the not-yet-done next copy
     return {"ok": True}
 
 

@@ -436,3 +436,8 @@ li:hover button.play { visibility: visible; }
   .rv-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .rv-grid { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* ---------- repeating tasks ---------- */
+.rep { color: var(--muted); font-size: 11px; cursor: help; }
+#task-form select { font-size: 11.5px; color: var(--muted); padding: 3px 4px; border-color: transparent; background: transparent; }
+#task-form select:focus { border-color: var(--line); }

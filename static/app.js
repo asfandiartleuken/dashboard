@@ -333,6 +333,7 @@ function renderHabits() {
 }
 
 // ---------- tasks ----------
+const REPEAT_NAMES = { daily: "каждый день", weekdays: "по будням", weekly: "каждую неделю", monthly: "каждый месяц" };
 function renderTasks() {
   const { tasks, date } = state.day;
   const open = tasks.filter((t) => !t.done_on).length, done = tasks.length - open;
@@ -348,7 +349,7 @@ function renderTasks() {
     const play = t.done_on ? "" : `<button class="play" data-pomo-task="${t.id}" title="${tr("Запустить помодоро для задачи")}">▶</button>`;
     return `<li class="${t.done_on ? "done" : ""}">
       <input type="checkbox" data-task="${t.id}" ${t.done_on ? "checked" : ""}>
-      <span class="grow">${esc(t.title)}</span>${pomo}${badge}${play}
+      <span class="grow">${esc(t.title)}${t.repeat ? ` <span class="rep" title="${tr(REPEAT_NAMES[t.repeat])}">↻</span>` : ""}</span>${pomo}${badge}${play}
       <button class="x" data-del-task="${t.id}" title="${tr("Удалить")}">×</button></li>`;
   };
   if (!tasks.length) { $("#tasks").innerHTML = `<li class="empty">${t("задач нет")}</li>`; return; }
@@ -510,7 +511,7 @@ function bind() {
   const formJSON = (f) => Object.fromEntries(new FormData(f));
   $("#task-form").onsubmit = async (e) => {
     e.preventDefault(); const v = formJSON(e.target);
-    await api("/api/tasks", { method: "POST", body: { title: v.title, due: v.due || null } });
+    await api("/api/tasks", { method: "POST", body: { title: v.title, due: v.due || null, repeat: v.repeat || null } });
     e.target.reset(); load();
   };
   $("#task-form").due.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); $("#task-form").requestSubmit(); } });

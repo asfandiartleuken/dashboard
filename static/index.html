@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Дашборд</title>
-  <link rel="stylesheet" href="/static/style.css?v=7">
-  <script src="/static/i18n.js?v=7"></script>
+  <link rel="stylesheet" href="/static/style.css?v=8">
+  <script src="/static/i18n.js?v=8"></script>
 </head>
 <body>
 <div class="shell">
@@ -97,6 +97,13 @@
         <form class="inline row" id="task-form">
           <input name="title" placeholder="+ новая задача" required maxlength="300">
           <input name="due" type="date" title="Срок">
+          <select name="repeat" title="Повтор">
+            <option value="">без повтора</option>
+            <option value="daily">каждый день</option>
+            <option value="weekdays">по будням</option>
+            <option value="weekly">каждую неделю</option>
+            <option value="monthly">каждый месяц</option>
+          </select>
         </form>
         <ul class="list" id="tasks"></ul>
       </section>
@@ -217,8 +224,8 @@
   </form>
 </dialog>
 
-<script src="/static/app.js?v=7"></script>
-<script src="/static/pomodoro.js?v=7"></script>
-<script src="/static/review.js?v=7"></script>
+<script src="/static/app.js?v=8"></script>
+<script src="/static/pomodoro.js?v=8"></script>
+<script src="/static/review.js?v=8"></script>
 </body>
 </html>

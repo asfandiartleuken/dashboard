@@ -49,7 +49,8 @@ const EN = {
   // tasks
   "задачи": "tasks", "+ новая задача": "+ new task", "Срок": "Due date", "открыто": "open", "сделано": "done",
   "сегодня": "today", "Удалить": "Delete", "задач нет": "no tasks", "просрочено": "overdue",
-  "предстоящие": "upcoming", "без срока": "no due date", "помидоров на задачу": "pomodoros on this task", "Запустить помодоро для задачи": "Start a pomodoro for this task",
+  "предстоящие": "upcoming", "без срока": "no due date", "Повтор": "Repeat", "без повтора": "no repeat", "каждый день": "every day",
+  "по будням": "weekdays", "каждую неделю": "every week", "каждый месяц": "every month", "помидоров на задачу": "pomodoros on this task", "Запустить помодоро для задачи": "Start a pomodoro for this task",
   // calendar
   "календарь": "calendar", "событий нет": "no events", "весь день": "all day", "ещё": "more",
   "календарь не подключён — добавь iCal-ссылку в настройках": "calendar not connected — add an iCal link in settings",
