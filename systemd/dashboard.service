@@ -3,6 +3,8 @@ Description=Productivity dashboard (web)
 After=network-online.target
 
 [Service]
+# 0.0.0.0 = reachable from the phone over Wi-Fi; other devices must log in (see app/auth.py)
+Environment=HOST=0.0.0.0
 ExecStart=/home/asfandiar/dashboard/run.sh
 Restart=on-failure
 

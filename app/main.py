@@ -3,16 +3,21 @@ import calendar as pycal
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+import socket
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import aw, db, ext, snapshot
+from . import auth, aw, db, ext, snapshot
 
 STATIC = Path(__file__).resolve().parent.parent / "static"
 app = FastAPI(title="Dashboard")
+app.middleware("http")(auth.middleware)
 db.init()
+
+SECRET_KEYS = {"access_password", "session_secret"}
 
 
 def parse_date(s: str | None, c) -> date:
@@ -559,7 +564,11 @@ class SettingsIn(BaseModel):
 @app.get("/api/settings")
 def get_settings():
     with db.connect() as c:
-        return db.get_settings(c)
+        return public_settings(c)
+
+
+def public_settings(c) -> dict:
+    return {k: v for k, v in db.get_settings(c).items() if k not in SECRET_KEYS}
 
 
 @app.put("/api/settings")
@@ -581,7 +590,7 @@ def put_settings(body: SettingsIn):
             else:
                 for k in ("city", "lat", "lon"):
                     db.set_setting(c, k, "")
-        return db.get_settings(c)
+        return public_settings(c)
 
 
 @app.post("/api/snapshot")
@@ -594,6 +603,62 @@ def run_snapshot(days: int = 1):
             ok, errors = snapshot.snapshot_day(c, d)
             out.append({"date": d.isoformat(), "ok": ok, "errors": errors})
     return out
+
+
+# ---------------- access from other devices ----------------
+
+def lan_ips() -> list[str]:
+    ips = set()
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("10.255.255.255", 1))  # no packet is sent; just picks the outgoing interface
+            ips.add(s.getsockname()[0])
+    except OSError:
+        pass
+    return sorted(ip for ip in ips if not ip.startswith("127."))
+
+
+class AccessIn(BaseModel):
+    password: str = Field(default="", max_length=200)
+
+
+@app.get("/api/access")
+def get_access(request: Request):
+    with db.connect() as c:
+        has = bool(db.get_settings(c).get("access_password"))
+    port = request.url.port or 8765
+    return {"has_password": has, "local": auth.is_local(request), "urls": [f"http://{ip}:{port}" for ip in lan_ips()]}
+
+
+@app.put("/api/access")
+def put_access(body: AccessIn, request: Request):
+    if not auth.is_local(request):
+        raise HTTPException(403, "the password can only be changed on the computer itself")
+    pw = body.password
+    if pw and len(pw) < 6:
+        raise HTTPException(400, "Пароль слишком короткий (минимум 6 символов)")
+    with db.connect() as c:
+        db.set_setting(c, "access_password", auth.hash_password(pw) if pw else "")
+    return {"has_password": bool(pw)}
+
+
+@app.get("/login")
+def login_form():
+    return auth.login_page()
+
+
+@app.post("/login")
+async def login_submit(request: Request):
+    return await auth.login(request)
+
+
+@app.get("/manifest.webmanifest")
+def manifest():
+    return JSONResponse({
+        "name": "Дашборд", "short_name": "Дашборд", "start_url": "/", "display": "standalone",
+        "background_color": "#141619", "theme_color": "#141619",
+        "icons": [{"src": "/static/icon.svg", "sizes": "any", "type": "image/svg+xml"}],
+    }, media_type="application/manifest+json")
 
 
 # ---------------- frontend ----------------

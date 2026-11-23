@@ -454,7 +454,29 @@ async function openSettings() {
   f.aw_urls.value = s.aw_urls.split(",").filter(Boolean).join("\n");
   $("#settings-error").textContent = "";
   await renderHabitAdmin();
+  await renderAccess();
   $("#settings").showModal();
+}
+
+async function renderAccess() {
+  const a = await api("/api/access");
+  const box = $("#access");
+  if (!a.local) { box.innerHTML = `<small>${t("пароль меняется только на самом ноутбуке")}</small>`; return; }
+  box.innerHTML = `
+    <small>${a.has_password
+      ? `${t("включён. Откройте на телефоне (в той же Wi-Fi сети)")}: ${a.urls.map((u) => `<b>${esc(u)}</b>`).join(", ") || "—"}`
+      : t("выключен — задайте пароль, чтобы открывать дашборд с телефона по Wi-Fi")}</small>
+    <div class="row">
+      <input type="password" id="access-pw" placeholder="${a.has_password ? t("новый пароль") : t("пароль (мин. 6 символов)")}" autocomplete="new-password">
+      <button type="button" class="ghost" id="access-save">${a.has_password ? t("сменить") : t("включить")}</button>
+      ${a.has_password ? `<button type="button" class="ghost" id="access-off" style="color:var(--bad)">${t("выключить")}</button>` : ""}
+    </div>`;
+  const set = async (password) => {
+    try { await api("/api/access", { method: "PUT", body: { password } }); $("#settings-error").textContent = ""; renderAccess(); }
+    catch (err) { $("#settings-error").textContent = err.message; }
+  };
+  $("#access-save").onclick = () => set($("#access-pw").value);
+  if ($("#access-off")) $("#access-off").onclick = () => set("");
 }
 
 async function renderHabitAdmin() {
@@ -495,6 +517,7 @@ function bind() {
   $("#prev").onclick = () => goto(addDays(state.date, -1));
   $("#next").onclick = () => goto(addDays(state.date, 1));
   $("#date-input").onchange = (e) => e.target.value && goto(e.target.value);
+  $("#keys-btn").onclick = showKeys;
   $("#refresh").onclick = () => { load(); loadWeather(); };
   $("#settings-btn").onclick = (e) => { e.preventDefault(); openSettings(); };
   $("#settings-save").onclick = saveSettings;
@@ -573,6 +596,51 @@ function bind() {
   });
 }
 
+// ---------- keyboard shortcuts ----------
+const VIEWS = ["overview", "review", "calendar", "tasks", "activity", "habits", "pomodoro"];
+const KEYS_HELP = [
+  ["1 … 7", "разделы"], ["← / →", "предыдущий / следующий день"], ["T", "сегодня"],
+  ["N", "новая задача"], ["H", "новая привычка"], ["R", "обновить данные"],
+  ["Пробел", "таймер: старт / пауза (в Помодоро)"], ["Esc", "убрать фокус / закрыть окно"], ["?", "эта справка"],
+];
+
+function showKeys() {
+  let d = $("#keys");
+  if (!d) {
+    d = document.createElement("dialog");
+    d.id = "keys";
+    d.innerHTML = `<form method="dialog"><h2>${t("горячие клавиши")}</h2>
+      <table class="keys">${KEYS_HELP.map(([k, v]) => `<tr><td><kbd>${t(k)}</kbd></td><td>${t(v)}</td></tr>`).join("")}</table>
+      <div class="row end"><button>ok</button></div></form>`;
+    document.body.append(d);
+  }
+  d.showModal();
+}
+
+function bindKeys() {
+  document.addEventListener("keydown", (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === "Escape" && document.activeElement?.matches("input,textarea,select")) { document.activeElement.blur(); return; }
+    if (e.target.matches?.("input,textarea,select") || document.querySelector("dialog[open]")) return;
+    const k = e.key.toLowerCase();
+    // Russian layout: the same physical keys (т = n, р = h, е = t, к = r)
+    const key = { "т": "n", "р": "h", "е": "t", "к": "r", ",": "?" }[k] || k;
+    if (/^[1-7]$/.test(key)) { location.hash = "#" + VIEWS[Number(key) - 1]; }
+    else if (key === "arrowleft") goto(addDays(state.date, -1));
+    else if (key === "arrowright") { if (state.date < state.today) goto(addDays(state.date, 1)); }
+    else if (key === "t") goto(state.today);
+    else if (key === "r") { load(); loadWeather(); }
+    else if (key === "n" || key === "h") {
+      const [view, sel] = key === "n" ? ["tasks", "#task-form [name=title]"] : ["habits", "#habit-form [name=name]"];
+      const card = $(sel).closest(".card");
+      if (card.hidden) location.hash = "#" + view;
+      setTimeout(() => $(sel).focus(), 30);
+    } else if (key === "?" || (key === "/" && e.shiftKey)) showKeys();
+    else return;
+    e.preventDefault();
+  });
+}
+
 // ---------- cursor tooltip ----------
 function bindTooltip() {
   const tip = document.createElement("div");
@@ -605,6 +673,7 @@ function tick() {
 // ---------- boot ----------
 (async function main() {
   bind();
+  bindKeys();
   bindTooltip();
   applyView();
   tick(); setInterval(tick, 1000);

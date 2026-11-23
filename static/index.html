@@ -4,8 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Дашборд</title>
-  <link rel="stylesheet" href="/static/style.css?v=8">
-  <script src="/static/i18n.js?v=8"></script>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+  <meta name="theme-color" content="#141619">
+  <link rel="stylesheet" href="/static/style.css?v=9">
+  <script src="/static/i18n.js?v=9"></script>
 </head>
 <body>
 <div class="shell">
@@ -191,7 +194,7 @@
         <label class="datebox">📅 <span id="date-short"></span><input type="date" id="date-input"></label>
         <button class="link" id="next" title="Следующий день">›</button>
       </div>
-      <button class="link" id="refresh" title="Обновить">↻</button>
+      <span><button class="link" id="keys-btn" title="Горячие клавиши (?)">⌨</button><button class="link" id="refresh" title="Обновить">↻</button></span>
     </div>
     </div>
   </aside>
@@ -214,6 +217,8 @@
     <label>серверы ActivityWatch, по одному в строке
       <textarea name="aw_urls" rows="2"></textarea>
     </label>
+    <h3>доступ с телефона</h3>
+    <div class="access" id="access"></div>
     <h3>привычки</h3>
     <ul class="list" id="habit-admin"></ul>
     <div class="settings-error" id="settings-error"></div>
@@ -224,8 +229,8 @@
   </form>
 </dialog>
 
-<script src="/static/app.js?v=8"></script>
-<script src="/static/pomodoro.js?v=8"></script>
-<script src="/static/review.js?v=8"></script>
+<script src="/static/app.js?v=9"></script>
+<script src="/static/pomodoro.js?v=9"></script>
+<script src="/static/review.js?v=9"></script>
 </body>
 </html>
