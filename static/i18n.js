@@ -73,7 +73,9 @@ const EN = {
   "ссылки на календари (iCal), по одной в строке": "calendar links (iCal), one per line",
   "Google Календарь → настройки календаря → «Секретный адрес в формате iCal»": "Google Calendar → calendar settings → “Secret address in iCal format”",
   "серверы ActivityWatch, по одному в строке": "ActivityWatch servers, one per line",
-  "закрыть": "close", "доступ с телефона": "access from the phone",
+  "закрыть": "close", "скрытые приложения, через запятую": "hidden apps, comma-separated",
+  "не учитываются в экранном времени": "not counted as screen time", "скрыть приложение": "hide this app",
+  "Скрыть из экранного времени": "Hide from screen time", "доступ с телефона": "access from the phone",
   "пароль меняется только на самом ноутбуке": "the password can only be changed on the laptop itself",
   "включён. Откройте на телефоне (в той же Wi-Fi сети)": "on. Open on the phone (same Wi-Fi network)",
   "выключен — задайте пароль, чтобы открывать дашборд с телефона по Wi-Fi": "off — set a password to open the dashboard from the phone over Wi-Fi",
@@ -127,7 +129,7 @@ function renderPrefs() {
   const th = getTheme();
   const b = (attr, val, label, on, title = "") => `<button class="${on ? "on" : ""}" ${attr}="${val}" title="${title}">${label}</button>`;
   box.innerHTML = `
-    <div class="seg" title="${t("язык")}">${b("data-lang", "ru", "RU", LANG === "ru")}${b("data-lang", "en", "EN", LANG === "en")}</div>
+    <div class="prefs-row"><div class="seg" title="${t("язык")}">${b("data-lang", "ru", "RU", LANG === "ru")}${b("data-lang", "en", "EN", LANG === "en")}</div><button class="link" id="keys-btn" title="${t("Горячие клавиши (?)")}">⌨</button></div>
     <div class="seg" title="${t("тема")}">${b("data-theme-set", "light", "☀", th === "light", t("светлая"))}${b("data-theme-set", "dark", "☾", th === "dark", t("тёмная"))}${b("data-theme-set", "auto", t("авто"), th === "auto", t("как в системе"))}</div>`;
 }
 

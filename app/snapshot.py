@@ -16,12 +16,13 @@ def snapshot_day(c, d: date) -> tuple[bool, list[str]]:
     data, errors = aw.screen_for_period(urls, start, end)
     if not data:
         return False, errors
+    hidden = db.hidden_apps(c)
     for device, apps in data.items():
         # Replace only devices we actually got data for; an offline phone keeps its old numbers.
         c.execute("DELETE FROM screen_daily WHERE date = ? AND device = ?", (d.isoformat(), device))
         c.executemany(
             "INSERT INTO screen_daily(date, device, app, seconds) VALUES (?, ?, ?, ?)",
-            [(d.isoformat(), device, app, secs) for app, secs in apps.items() if secs >= 1],
+            [(d.isoformat(), device, app, secs) for app, secs in apps.items() if secs >= 1 and app.lower() not in hidden],
         )
     db.set_setting(c, "last_snapshot", datetime.now().isoformat(timespec="seconds"))
     return True, errors

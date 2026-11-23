@@ -71,6 +71,7 @@ DEFAULT_SETTINGS = {
     "pomo_long": "15",
     "pomo_every": "4",
     "pomo_autostart": "0",
+    "hidden_apps": "Syncthing-Fork,ActivityWatch",  # service apps that are not real screen time
 }
 
 
@@ -135,6 +136,10 @@ def logical_today(c) -> date:
 def day_bounds(c, d: date) -> tuple[datetime, datetime]:
     start = datetime.combine(d, time(day_start_hour(c))).astimezone()
     return start, start + timedelta(days=1)
+
+
+def hidden_apps(c) -> set[str]:
+    return {a.strip().lower() for a in get_settings(c).get("hidden_apps", "").split(",") if a.strip()}
 
 
 def split_urls(value: str) -> list[str]:

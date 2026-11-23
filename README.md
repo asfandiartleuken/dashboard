@@ -67,3 +67,20 @@ Google Календарь → ⚙ настройки календаря → «И
 Раздел «Помодоро» (`static/pomodoro.js`): фокус / перерыв / длинный перерыв, длительности и автостарт в самом разделе
 (хранятся в таблице `settings`, ключи `pomo_*`). Завершённые помидоры пишутся в таблицу `pomodoros` (засчитываются в «логический» день).
 Таймер хранит время окончания в `localStorage`, поэтому переживает перезагрузку и синхронизируется между вкладками.
+
+## Added later
+
+- **Backups**: `dashboard-backup.timer` copies the DB daily to `~/.local/share/dashboard-backups/` and keeps 30 copies.
+  To restore: `systemctl --user stop dashboard && cp ~/.local/share/dashboard-backups/dashboard-YYYY-MM-DD.db data/dashboard.db && systemctl --user start dashboard`.
+- **Git**: a local repository with no remote.
+- **Phone data age**: the top apps card shows "📱 N ago". After 12 h without fresh data, a warning appears.
+- **Pomodoro ↔ tasks**: the ▶ button on a task starts the timer for that task. The task then shows 🍅 count and minutes.
+- **Screen time limits** (Screen time → limits): daily limits for an app, the phone, the laptop or all screen time.
+- **Automatic habits**: ≥ N pomodoros, ≥ N focus minutes, ≥ N tasks done, or screen time ≤ N min (counted after the day ends).
+- **Weekly review** (`#review`): averages per day compared with the previous week, plus apps, habits, limits and finished tasks.
+- **Repeating tasks**: daily, weekdays, weekly or monthly. Ticking one off creates the next copy; unticking removes it.
+- **Keyboard**: `1`–`7` switch sections, `←`/`→` change the day, `T` jumps to today, `N` adds a task, `H` adds a habit, `R` refreshes, `?` opens help.
+- **Phone access over Wi-Fi**: the server listens on 0.0.0.0:8765. Other devices must log in (Settings → access from the phone).
+  Without a password, remote access is off. The traffic is plain HTTP, so use this only on a trusted home network.
+- **Hidden apps** (Settings): service apps such as Syncthing-Fork or ActivityWatch are not counted.
+  The ⊘ button in top apps hides an app in one click.

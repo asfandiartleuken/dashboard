@@ -5,7 +5,7 @@ from pathlib import Path
 
 import socket
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -547,13 +547,28 @@ def get_weather():
         s = db.get_settings(c)
     if not s.get("lat"):
         return {"configured": False}
+    city_en = s.get("city_en") or city_in_english(s)
     try:
-        return {"configured": True, "city": s["city"], **ext.weather(s["lat"], s["lon"])}
+        return {"configured": True, "city": s["city"], "city_en": city_en, **ext.weather(s["lat"], s["lon"])}
     except Exception as e:
-        return {"configured": True, "city": s["city"], "error": e.__class__.__name__}
+        return {"configured": True, "city": s["city"], "city_en": city_en, "error": e.__class__.__name__}
 
 
-EDITABLE = {"day_start_hour", "ics_urls", "aw_urls", "pomo_focus", "pomo_short", "pomo_long", "pomo_every", "pomo_autostart"}
+def city_in_english(s: dict) -> str:
+    """English name of the saved city (looked up once and remembered)."""
+    try:
+        g = ext.geocode(s["city"].split(",")[0])
+        name = ext.place_name(g["id"], "en") if g and g.get("id") else None
+    except Exception:
+        return ""
+    if not name:
+        return ""
+    with db.connect() as c:
+        db.set_setting(c, "city_en", name)
+    return name
+
+
+EDITABLE = {"hidden_apps", "day_start_hour", "ics_urls", "aw_urls", "pomo_focus", "pomo_short", "pomo_long", "pomo_every", "pomo_autostart"}
 
 
 class SettingsIn(BaseModel):
@@ -571,9 +586,25 @@ def public_settings(c) -> dict:
     return {k: v for k, v in db.get_settings(c).items() if k not in SECRET_KEYS}
 
 
-@app.put("/api/settings")
-def put_settings(body: SettingsIn):
+def resnapshot(days: int = 60) -> None:
+    """Rebuild saved screen time from ActivityWatch (after un-hiding an app)."""
     with db.connect() as c:
+        today = db.logical_today(c)
+        for i in range(days):
+            snapshot.snapshot_day(c, today - timedelta(days=i))
+
+
+@app.put("/api/settings")
+def put_settings(body: SettingsIn, background: BackgroundTasks):
+    with db.connect() as c:
+        if "hidden_apps" in body.values:
+            norm = lambda v: {a.strip().lower() for a in v.split(",") if a.strip()}
+            before, after = db.hidden_apps(c), norm(body.values["hidden_apps"])
+            body.values["hidden_apps"] = ",".join(dict.fromkeys(a.strip() for a in body.values["hidden_apps"].split(",") if a.strip()))
+            if after - before:
+                c.executemany("DELETE FROM screen_daily WHERE lower(app) = ?", [(a,) for a in after - before])
+            if before - after:
+                background.add_task(resnapshot)
         for k, v in body.values.items():
             if k in EDITABLE:
                 db.set_setting(c, k, v.strip())
@@ -587,6 +618,7 @@ def put_settings(body: SettingsIn):
                     raise HTTPException(404, "Город не найден")
                 for k in ("city", "lat", "lon"):
                     db.set_setting(c, k, str(g[k]))
+                db.set_setting(c, "city_en", "")  # re-resolved on the next weather request
             else:
                 for k in ("city", "lat", "lon"):
                     db.set_setting(c, k, "")

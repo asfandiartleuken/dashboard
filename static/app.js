@@ -216,6 +216,7 @@ function renderApps() {
   const showDev = state.device === "all";
   $("#apps").innerHTML = apps.map(([a, s, k]) => `<li>
     <i class="sq" style="background:${colorOf(a)}"></i>
+    <button class="x hide-app" data-hide-app="${esc(a)}" title="${t("скрыть приложение")}">⊘</button>
     <span class="name" title="${esc(a)}">${esc(a)}${showDev ? ` <span class="dev">${k === "phone" ? "📱" : "💻"}</span>` : ""}</span>
     ${(() => { const g = goalForApp(a); return g ? `<span class="val ${s > g.limit_min * 60 ? "over" : ""}" title="${t("лимит")} ${dur(g.limit_min * 60)}">${dur(s)} <small>/ ${dur(g.limit_min * 60)}</small></span>` : `<span class="val">${dur(s)}</span>`; })()}</li>`).join("");
 }
@@ -256,7 +257,7 @@ async function loadWeather() {
       $("#wx").innerHTML = `<span class="hint">${t("Укажи город в настройках")}</span>`;
       return;
     }
-    $("#wx-title").textContent = `${t("погода")} · ${(w.city || "").split(",")[0].toLowerCase()}`;
+    $("#wx-title").textContent = `${t("погода")} · ${((LANG === "en" && w.city_en) || w.city || "").split(",")[0].toLowerCase()}`;
     if (w.error) { $("#wx").innerHTML = `<span class="hint">${t("Погода недоступна")}</span>`; return; }
     const d0 = w.days[0];
     const cell = (l, v) => `<div><small>${l}</small><b>${v}</b></div>`;
@@ -452,6 +453,7 @@ async function openSettings() {
   f.day_start_hour.value = s.day_start_hour;
   f.ics_urls.value = s.ics_urls.split(",").filter(Boolean).join("\n");
   f.aw_urls.value = s.aw_urls.split(",").filter(Boolean).join("\n");
+  f.hidden_apps.value = (s.hidden_apps || "").split(",").filter(Boolean).join(", ");
   $("#settings-error").textContent = "";
   await renderHabitAdmin();
   await renderAccess();
@@ -492,7 +494,7 @@ async function saveSettings(e) {
   e.preventDefault();
   const f = $("#settings-form");
   const lines = (v) => v.split("\n").map((x) => x.trim()).filter(Boolean).join(",");
-  const body = { values: { day_start_hour: f.day_start_hour.value || "4", ics_urls: lines(f.ics_urls.value), aw_urls: lines(f.aw_urls.value) } };
+  const body = { values: { day_start_hour: f.day_start_hour.value || "4", ics_urls: lines(f.ics_urls.value), aw_urls: lines(f.aw_urls.value), hidden_apps: f.hidden_apps.value } };
   if (f.city.value.trim() !== (state.settings.city || "")) body.city = f.city.value;
   try {
     state.settings = await api("/api/settings", { method: "PUT", body });
@@ -517,7 +519,8 @@ function bind() {
   $("#prev").onclick = () => goto(addDays(state.date, -1));
   $("#next").onclick = () => goto(addDays(state.date, 1));
   $("#date-input").onchange = (e) => e.target.value && goto(e.target.value);
-  $("#keys-btn").onclick = showKeys;
+  // the ⌨ button is drawn by i18n.js (and redrawn on theme change), so listen on the container
+  $("#prefs").addEventListener("click", (e) => { if (e.target.closest("#keys-btn")) showKeys(); });
   $("#refresh").onclick = () => { load(); loadWeather(); };
   $("#settings-btn").onclick = (e) => { e.preventDefault(); openSettings(); };
   $("#settings-save").onclick = saveSettings;
@@ -564,6 +567,16 @@ function bind() {
   $("#habit-value").onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); $("#habit-form").requestSubmit(); } };
 
   document.addEventListener("click", async (e) => {
+    const ha = e.target.closest("[data-hide-app]");
+    if (ha) {
+      const app = ha.dataset.hideApp;
+      if (!confirm(`${t("Скрыть из экранного времени")}: ${app}?`)) return;
+      const s = await api("/api/settings");
+      const list = [...(s.hidden_apps || "").split(",").filter(Boolean), app].join(",");
+      state.settings = await api("/api/settings", { method: "PUT", body: { values: { hidden_apps: list } } });
+      load();
+      return;
+    }
     const pt = e.target.closest("[data-pomo-task]");
     if (pt) {
       const task = state.day.tasks.find((x) => String(x.id) === pt.dataset.pomoTask);

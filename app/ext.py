@@ -78,10 +78,10 @@ WMO = {
 WMO_EN = {0: 'Clear', 1: 'Mainly clear', 2: 'Partly cloudy', 3: 'Overcast', 45: 'Fog', 48: 'Rime fog', 51: 'Light drizzle', 53: 'Drizzle', 55: 'Heavy drizzle', 56: 'Freezing drizzle', 57: 'Freezing drizzle', 61: 'Light rain', 63: 'Rain', 65: 'Heavy rain', 66: 'Freezing rain', 67: 'Freezing rain', 71: 'Light snow', 73: 'Snow', 75: 'Heavy snow', 77: 'Snow grains', 80: 'Showers', 81: 'Showers', 82: 'Heavy showers', 85: 'Snow showers', 86: 'Heavy snow showers', 95: 'Thunderstorm', 96: 'Thunderstorm with hail', 99: 'Thunderstorm with hail'}
 
 
-def geocode(name: str) -> dict | None:
+def geocode(name: str, language: str = "ru") -> dict | None:
     r = httpx.get(
         "https://geocoding-api.open-meteo.com/v1/search",
-        params={"name": name, "count": 1, "language": "ru"},
+        params={"name": name, "count": 1, "language": language},
         timeout=15,
     )
     r.raise_for_status()
@@ -89,7 +89,15 @@ def geocode(name: str) -> dict | None:
     if not res:
         return None
     label = ", ".join(x for x in (res.get("name"), res.get("country")) if x)
-    return {"city": label, "lat": res["latitude"], "lon": res["longitude"]}
+    return {"city": label, "lat": res["latitude"], "lon": res["longitude"], "id": res.get("id")}
+
+
+def place_name(place_id: int, language: str) -> str | None:
+    """Name of a geocoded place (by its Open-Meteo id) in another language."""
+    r = httpx.get("https://geocoding-api.open-meteo.com/v1/get", params={"id": place_id, "language": language}, timeout=15)
+    r.raise_for_status()
+    j = r.json()
+    return ", ".join(x for x in (j.get("name"), j.get("country")) if x) or None
 
 
 def weather(lat: str, lon: str) -> dict:
