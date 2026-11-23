@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily backup of the dashboard database
+
+[Timer]
+OnCalendar=daily
+# run at the next boot if the machine was off at midnight
+Persistent=true
+RandomizedDelaySec=10min
+
+[Install]
+WantedBy=timers.target

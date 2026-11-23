@@ -1,0 +1,397 @@
+"""Productivity dashboard: FastAPI backend + static frontend. Local only."""
+import calendar as pycal
+from datetime import date, datetime, timedelta
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from . import aw, db, ext, snapshot
+
+STATIC = Path(__file__).resolve().parent.parent / "static"
+app = FastAPI(title="Dashboard")
+db.init()
+
+
+def parse_date(s: str | None, c) -> date:
+    if not s:
+        return db.logical_today(c)
+    try:
+        return date.fromisoformat(s)
+    except ValueError:
+        raise HTTPException(400, "date must be YYYY-MM-DD")
+
+
+def one(c, sql, *args):
+    r = c.execute(sql, args).fetchone()
+    return dict(r) if r else None
+
+
+def many(c, sql, *args):
+    return [dict(r) for r in c.execute(sql, args)]
+
+
+# ---------------- day view ----------------
+
+def habits_for(c, d: date) -> list[dict]:
+    habits = many(c, "SELECT id, name, emoji FROM habits WHERE archived = 0 ORDER BY position, id")
+    since = (d - timedelta(days=400)).isoformat()
+    logs: dict[int, set[str]] = {}
+    for r in c.execute("SELECT habit_id, date FROM habit_log WHERE date >= ?", (since,)):
+        logs.setdefault(r["habit_id"], set()).add(r["date"])
+    for h in habits:
+        done = logs.get(h["id"], set())
+        h["done"] = d.isoformat() in done
+        # streak counts back from d; if d itself isn't done yet the streak from d-1 is still alive
+        cur = d if h["done"] else d - timedelta(days=1)
+        streak = 0
+        while cur.isoformat() in done:
+            streak += 1
+            cur -= timedelta(days=1)
+        h["streak"] = streak
+        h["recent"] = [(d - timedelta(days=i)).isoformat() in done for i in range(13, -1, -1)]
+    return habits
+
+
+def screen_for(c, d: date, today: date) -> dict:
+    errors: list[str] = []
+    if d == today:
+        _, errors = snapshot.snapshot_day(c, d)
+    rows = many(c, "SELECT device, app, seconds FROM screen_daily WHERE date = ? ORDER BY seconds DESC", d.isoformat())
+    if not rows and d < today:
+        _, errors = snapshot.snapshot_day(c, d)
+        rows = many(c, "SELECT device, app, seconds FROM screen_daily WHERE date = ? ORDER BY seconds DESC", d.isoformat())
+    devices: dict[str, dict] = {}
+    for r in rows:
+        dev = devices.setdefault(r["device"], {"total": 0.0, "apps": []})
+        dev["total"] += r["seconds"]
+        dev["apps"].append([r["app"], r["seconds"]])
+    for dev in devices.values():
+        dev["apps"] = dev["apps"][:12]
+    return {"devices": devices, "errors": errors}
+
+
+@app.get("/api/day")
+def get_day(date: str | None = None):
+    with db.connect() as c:
+        today = db.logical_today(c)
+        d = parse_date(date, c)
+        s = db.get_settings(c)
+        start, end = db.day_bounds(c, d)
+        # calendar: use the calendar day, not the logical day
+        cal_start = datetime.combine(d, datetime.min.time()).astimezone()
+        events, cal_errors = ext.calendar_events(db.split_urls(s["ics_urls"]), cal_start, cal_start + timedelta(days=1))
+        screen = screen_for(c, d, today)
+        return {
+            "date": d.isoformat(),
+            "today": today.isoformat(),
+            "habits": habits_for(c, d),
+            "tasks": many(
+                c,
+                "SELECT * FROM tasks WHERE done_on IS NULL OR done_on = ? "
+                "ORDER BY done_on IS NOT NULL, due IS NULL, due, id",
+                d.isoformat(),
+            ),
+            "screen": screen,
+            "events": events,
+            "errors": screen["errors"] + cal_errors,
+        }
+
+
+@app.get("/api/week")
+def get_week(date: str | None = None, device: str = "all"):
+    """Screen time by category for the 7 days ending at `date` (from saved snapshots)."""
+    with db.connect() as c:
+        d = parse_date(date, c)
+        first = d - timedelta(days=6)
+        days = {(first + timedelta(days=i)).isoformat(): {"work": 0.0, "browsing": 0.0, "social": 0.0, "other": 0.0, "apps": {}}
+                for i in range(7)}
+        dev_sql = {"pc": " AND device LIKE 'pc:%'", "phone": " AND device = 'phone'"}.get(device, "")
+        for r in c.execute("SELECT date, app, seconds FROM screen_daily WHERE date BETWEEN ? AND ?" + dev_sql,
+                           (first.isoformat(), d.isoformat())):
+            day = days[r["date"]]
+            day[aw.categorize(r["app"])] += r["seconds"]
+            day["apps"][r["app"]] = day["apps"].get(r["app"], 0.0) + r["seconds"]
+        return [{"date": k, **v} for k, v in days.items()]
+
+
+@app.get("/api/habits/year")
+def habits_year(year: int):
+    with db.connect() as c:
+        habits = many(c, "SELECT id, name, emoji FROM habits WHERE archived = 0 ORDER BY position, id")
+        logs: dict[int, list[str]] = {}
+        for r in c.execute("SELECT habit_id, date FROM habit_log WHERE date BETWEEN ? AND ?",
+                           (f"{year}-01-01", f"{year}-12-31")):
+            logs.setdefault(r["habit_id"], []).append(r["date"])
+        for h in habits:
+            h["dates"] = logs.get(h["id"], [])
+        return {"year": year, "habits": habits}
+
+
+@app.get("/api/month")
+def get_month(month: str):
+    try:
+        y, m = (int(x) for x in month.split("-"))
+        first = date(y, m, 1)
+    except ValueError:
+        raise HTTPException(400, "month must be YYYY-MM")
+    last = date(y, m, pycal.monthrange(y, m)[1])
+    a, b = first.isoformat(), last.isoformat()
+    with db.connect() as c:
+        days: dict[str, dict] = {}
+
+        def put(rows, key):
+            for r in rows:
+                days.setdefault(r["date"], {})[key] = r["v"]
+
+        put(c.execute("SELECT date, COUNT(*) v FROM habit_log l JOIN habits h ON h.id = l.habit_id "
+                      "WHERE h.archived = 0 AND date BETWEEN ? AND ? GROUP BY date", (a, b)), "habits")
+        put(c.execute("SELECT date, SUM(seconds) v FROM screen_daily WHERE device = 'phone' "
+                      "AND date BETWEEN ? AND ? GROUP BY date", (a, b)), "phone")
+        put(c.execute("SELECT date, SUM(seconds) v FROM screen_daily WHERE device LIKE 'pc:%' "
+                      "AND date BETWEEN ? AND ? GROUP BY date", (a, b)), "pc")
+        put(c.execute("SELECT done_on date, COUNT(*) v FROM tasks WHERE done_on BETWEEN ? AND ? GROUP BY done_on", (a, b)), "tasks")
+        total = c.execute("SELECT COUNT(*) FROM habits WHERE archived = 0").fetchone()[0]
+        urls = db.split_urls(db.get_settings(c)["ics_urls"])
+    start = datetime.combine(first, datetime.min.time()).astimezone()
+    events, errors = ext.calendar_events(urls, start, start + timedelta(days=(last - first).days + 1))
+    by_day: dict[str, list] = {}
+    for e in events:
+        s_day = date.fromisoformat(e["start"][:10])
+        e_day = date.fromisoformat(e["end"][:10]) if e["end"] else s_day
+        if e["all_day"] or (e["end"] and e["end"][11:16] == "00:00"):
+            e_day -= timedelta(days=1)  # DTEND is exclusive
+        cur = max(s_day, first)
+        while cur <= min(max(e_day, s_day), last):
+            by_day.setdefault(cur.isoformat(), []).append(e)
+            cur += timedelta(days=1)
+    return {"month": f"{y:04d}-{m:02d}", "habits_total": total, "days": days, "events": by_day, "errors": errors}
+
+
+# ---------------- habits ----------------
+
+class HabitIn(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    emoji: str = Field(default="", max_length=8)
+
+
+class HabitPatch(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=80)
+    emoji: str | None = Field(default=None, max_length=8)
+    archived: bool | None = None
+    position: int | None = None
+
+
+class DateIn(BaseModel):
+    date: str
+
+
+@app.post("/api/habits")
+def add_habit(h: HabitIn):
+    with db.connect() as c:
+        pos = c.execute("SELECT COALESCE(MAX(position), 0) + 1 FROM habits").fetchone()[0]
+        cur = c.execute("INSERT INTO habits(name, emoji, position, created) VALUES (?, ?, ?, ?)",
+                        (h.name.strip(), h.emoji.strip(), pos, datetime.now().isoformat()))
+        return {"id": cur.lastrowid}
+
+
+@app.get("/api/habits")
+def list_habits():
+    with db.connect() as c:
+        return many(c, "SELECT * FROM habits ORDER BY archived, position, id")
+
+
+@app.patch("/api/habits/{hid}")
+def patch_habit(hid: int, p: HabitPatch):
+    fields = {k: (int(v) if isinstance(v, bool) else v) for k, v in p.model_dump(exclude_none=True).items()}
+    if fields:
+        with db.connect() as c:
+            sets = ", ".join(f"{k} = ?" for k in fields)
+            c.execute(f"UPDATE habits SET {sets} WHERE id = ?", (*fields.values(), hid))
+    return {"ok": True}
+
+
+@app.delete("/api/habits/{hid}")
+def delete_habit(hid: int):
+    with db.connect() as c:
+        c.execute("DELETE FROM habits WHERE id = ?", (hid,))
+    return {"ok": True}
+
+
+@app.post("/api/habits/{hid}/toggle")
+def toggle_habit(hid: int, body: DateIn):
+    with db.connect() as c:
+        d = parse_date(body.date, c).isoformat()
+        if c.execute("DELETE FROM habit_log WHERE habit_id = ? AND date = ?", (hid, d)).rowcount == 0:
+            c.execute("INSERT INTO habit_log(habit_id, date) VALUES (?, ?)", (hid, d))
+            return {"done": True}
+        return {"done": False}
+
+
+# ---------------- tasks ----------------
+
+class TaskIn(BaseModel):
+    title: str = Field(min_length=1, max_length=300)
+    due: str | None = None
+
+
+class TaskPatch(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=300)
+    due: str | None = None
+    clear_due: bool = False
+    done: bool | None = None
+    date: str | None = None  # which day it was completed on
+
+
+@app.post("/api/tasks")
+def add_task(t: TaskIn):
+    with db.connect() as c:
+        cur = c.execute("INSERT INTO tasks(title, due, created) VALUES (?, ?, ?)",
+                        (t.title.strip(), t.due or None, datetime.now().isoformat()))
+        return {"id": cur.lastrowid}
+
+
+@app.patch("/api/tasks/{tid}")
+def patch_task(tid: int, p: TaskPatch):
+    with db.connect() as c:
+        if p.title is not None:
+            c.execute("UPDATE tasks SET title = ? WHERE id = ?", (p.title.strip(), tid))
+        if p.due is not None or p.clear_due:
+            c.execute("UPDATE tasks SET due = ? WHERE id = ?", (None if p.clear_due else p.due, tid))
+        if p.done is not None:
+            done_on = parse_date(p.date, c).isoformat() if p.done else None
+            c.execute("UPDATE tasks SET done_on = ? WHERE id = ?", (done_on, tid))
+    return {"ok": True}
+
+
+@app.delete("/api/tasks/{tid}")
+def delete_task(tid: int):
+    with db.connect() as c:
+        c.execute("DELETE FROM tasks WHERE id = ?", (tid,))
+    return {"ok": True}
+
+
+# ---------------- pomodoro ----------------
+
+class PomodoroIn(BaseModel):
+    started: datetime
+    minutes: float = Field(gt=0, le=600)
+    label: str = Field(default="", max_length=200)
+
+
+@app.post("/api/pomodoros")
+def add_pomodoro(p: PomodoroIn):
+    with db.connect() as c:
+        started = p.started.astimezone() if p.started.tzinfo else p.started
+        logical = (started.replace(tzinfo=None) - timedelta(hours=db.day_start_hour(c))).date()
+        cur = c.execute("INSERT INTO pomodoros(date, started, minutes, label) VALUES (?, ?, ?, ?)",
+                        (logical.isoformat(), started.isoformat(timespec="seconds"), round(p.minutes, 2), p.label.strip()))
+        return {"id": cur.lastrowid, "date": logical.isoformat()}
+
+
+@app.get("/api/pomodoros")
+def list_pomodoros(date: str | None = None):
+    with db.connect() as c:
+        d = parse_date(date, c)
+        first = d - timedelta(days=6)
+        week = {(first + timedelta(days=i)).isoformat(): {"count": 0, "minutes": 0.0} for i in range(7)}
+        for r in c.execute("SELECT date, COUNT(*) n, SUM(minutes) m FROM pomodoros WHERE date BETWEEN ? AND ? GROUP BY date",
+                           (first.isoformat(), d.isoformat())):
+            week[r["date"]] = {"count": r["n"], "minutes": r["m"]}
+        tot = c.execute("SELECT COUNT(*), COALESCE(SUM(minutes), 0) FROM pomodoros").fetchone()
+        return {
+            "date": d.isoformat(),
+            "sessions": many(c, "SELECT * FROM pomodoros WHERE date = ? ORDER BY started", d.isoformat()),
+            "week": [{"date": k, **v} for k, v in week.items()],
+            "all_time": {"count": tot[0], "minutes": tot[1]},
+        }
+
+
+@app.delete("/api/pomodoros/{pid}")
+def delete_pomodoro(pid: int):
+    with db.connect() as c:
+        c.execute("DELETE FROM pomodoros WHERE id = ?", (pid,))
+    return {"ok": True}
+
+
+# ---------------- weather / settings / status ----------------
+
+@app.get("/api/weather")
+def get_weather():
+    with db.connect() as c:
+        s = db.get_settings(c)
+    if not s.get("lat"):
+        return {"configured": False}
+    try:
+        return {"configured": True, "city": s["city"], **ext.weather(s["lat"], s["lon"])}
+    except Exception as e:
+        return {"configured": True, "city": s["city"], "error": e.__class__.__name__}
+
+
+EDITABLE = {"day_start_hour", "ics_urls", "aw_urls", "pomo_focus", "pomo_short", "pomo_long", "pomo_every", "pomo_autostart"}
+
+
+class SettingsIn(BaseModel):
+    values: dict[str, str] = {}
+    city: str | None = None
+
+
+@app.get("/api/settings")
+def get_settings():
+    with db.connect() as c:
+        return db.get_settings(c)
+
+
+@app.put("/api/settings")
+def put_settings(body: SettingsIn):
+    with db.connect() as c:
+        for k, v in body.values.items():
+            if k in EDITABLE:
+                db.set_setting(c, k, v.strip())
+        if body.city is not None:
+            if body.city.strip():
+                try:
+                    g = ext.geocode(body.city.strip())
+                except Exception:
+                    raise HTTPException(502, "Не удалось связаться с сервисом погоды")
+                if not g:
+                    raise HTTPException(404, "Город не найден")
+                for k in ("city", "lat", "lon"):
+                    db.set_setting(c, k, str(g[k]))
+            else:
+                for k in ("city", "lat", "lon"):
+                    db.set_setting(c, k, "")
+        return db.get_settings(c)
+
+
+@app.post("/api/snapshot")
+def run_snapshot(days: int = 1):
+    out = []
+    with db.connect() as c:
+        today = db.logical_today(c)
+        for i in range(max(1, min(days, 60))):
+            d = today - timedelta(days=i)
+            ok, errors = snapshot.snapshot_day(c, d)
+            out.append({"date": d.isoformat(), "ok": ok, "errors": errors})
+    return out
+
+
+# ---------------- frontend ----------------
+
+class NoCacheStatic(StaticFiles):
+    """Always revalidate, so the browser never runs a stale app.js/pomodoro.js after an update."""
+
+    def file_response(self, *args, **kwargs):
+        r = super().file_response(*args, **kwargs)
+        r.headers["Cache-Control"] = "no-cache"
+        return r
+
+
+app.mount("/static", NoCacheStatic(directory=STATIC), name="static")
+
+
+@app.get("/")
+def index():
+    return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-cache"})

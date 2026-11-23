@@ -1,0 +1,531 @@
+"use strict";
+
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+const state = {
+  date: null, today: null, day: null, week: null, weekEnd: null,
+  year: null, yearData: null,
+  month: null, metric: "habits",
+  device: (() => { try { return localStorage.getItem("device") || "all"; } catch { return "all"; } })(),
+  view: "overview",
+  settings: {},
+};
+
+const APP_COLORS = ["#2e8b57", "#3a78c2", "#6c63c7", "#9a6bbf", "#c75b95", "#d0803a", "#c9a227", "#3f9c8f", "#7d8b99", "#a3734c", "#5f9a3a", "#b5524e"];
+const MONTHS = LANG === "en" ? ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+  : ["янв", "фев", "мар", "апр", "май", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"];
+const VIEW_METRIC = { activity: "screen", calendar: "habits" };
+
+async function api(path, opts = {}) {
+  const res = await fetch(path, {
+    ...opts,
+    headers: opts.body ? { "Content-Type": "application/json" } : {},
+    body: opts.body ? JSON.stringify(opts.body) : undefined,
+  });
+  if (!res.ok) {
+    let msg = res.statusText;
+    try { const j = await res.json(); msg = typeof j.detail === "string" ? j.detail : JSON.stringify(j.detail); } catch {}
+    throw new Error(msg);
+  }
+  return res.json();
+}
+
+// ---------- helpers ----------
+const parseD = (s) => { const [y, m, d] = s.split("-").map(Number); return new Date(y, m - 1, d); };
+const fmtD = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const addDays = (s, n) => { const d = parseD(s); d.setDate(d.getDate() + n); return fmtD(d); };
+const dur = (sec) => {
+  if (sec < 60) return `${Math.round(sec)}s`;
+  const m = Math.round(sec / 60);
+  return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}m`;
+};
+const plural = (n, a, b, c) => {
+  if (LANG === "en") { const e = EN_PLURAL[a]; return e ? e[n === 1 ? 0 : 1] : a; }
+  const m10 = n % 10, m100 = n % 100; return m10 === 1 && m100 !== 11 ? a : m10 >= 2 && m10 <= 4 && (m100 < 10 || m100 >= 20) ? b : c; };
+const sundayOf = (s) => { const d = parseD(s); d.setDate(d.getDate() + ((7 - d.getDay()) % 7)); return fmtD(d); };
+const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+const season = (m) => (m <= 1 || m === 11 ? "❄" : m <= 4 ? "✿" : m <= 7 ? "☀" : "🍂");
+
+// ---------- loading ----------
+async function load() {
+  const q = state.date ? `?date=${state.date}` : "";
+  const day = await api(`/api/day${q}`);
+  Object.assign(state, { day, today: day.today, date: day.date });
+  const year = Number(day.date.slice(0, 4));
+  if (!state.year) state.year = year;
+  if (!state.month) state.month = day.date.slice(0, 7);
+  if (!state.weekEnd) state.weekEnd = sundayOf(day.date);
+  const [week, yearData] = await Promise.all([api(`/api/week?date=${state.weekEnd}&device=${state.device}`), api(`/api/habits/year?year=${state.year}`)]);
+  state.week = week; state.yearData = yearData;
+  render();
+  if (!$("#c-month").hidden) loadMonth();
+}
+
+function render() {
+  const d = state.day;
+  const dt = parseD(d.date);
+  $("#h-date").textContent = cap(dt.toLocaleDateString(LOC, { weekday: "long", day: "numeric", month: "long" }));
+  $("#h-season").textContent = season(dt.getMonth());
+  const now = new Date();
+  const left = Math.round((new Date(now.getFullYear(), 11, 31) - new Date(now.getFullYear(), now.getMonth(), now.getDate())) / 864e5);
+  const rel = d.date === d.today ? "" : ` · ${t("просмотр")}: ${dt.toLocaleDateString(LOC)}`;
+  $("#h-sub").textContent = LANG === "en"
+    ? `${now.getFullYear()} · ${left} ${plural(left, "день")} ${t("до конца года")}${rel}`
+    : `${now.getFullYear()} · до конца года ${left} ${plural(left, "день", "дня", "дней")}${rel}`;
+  $("#date-short").textContent = dt.toLocaleDateString(LOC, { day: "numeric", month: "short", year: "numeric" }).replace(/\s*г\.$/, "");
+  $("#date-input").value = d.date;
+  $("#date-input").max = d.today;
+  $("#next").disabled = d.date >= d.today;
+
+  const errs = $("#errors");
+  errs.hidden = !d.errors.length;
+  errs.innerHTML = d.errors.map(esc).join("<br>");
+
+  buildColors();
+  renderActivity(); renderApps(); renderHabits(); renderTasks(); renderEvents();
+}
+
+// ---------- activity chart (Mon–Sun week, stacked by category) ----------
+async function shiftWeek(n) {
+  state.weekEnd = addDays(state.weekEnd, 7 * n);
+  state.week = await api(`/api/week?date=${state.weekEnd}&device=${state.device}`);
+  buildColors();
+  renderActivity(); renderApps();
+}
+
+const DEVICES = [["all", t("всё")], ["pc", t("💻 ноутбук")], ["phone", t("📱 телефон")]];
+const devTabs = () => DEVICES.map(([k, l]) => `<button class="${k === state.device ? "on" : ""}" data-dev="${k}">${l}</button>`).join("");
+
+async function setDevice(dev) {
+  state.device = dev;
+  try { localStorage.setItem("device", dev); } catch {}
+  state.week = await api(`/api/week?date=${state.weekEnd}&device=${dev}`);
+  buildColors();
+  renderActivity(); renderApps();
+  if (!$("#c-month").hidden && state.metric === "screen") loadMonth();
+}
+
+let OTHER_COLOR = "#cfd3d8";
+
+// apps of the viewed day for the selected device: [[app, seconds, "pc"|"phone"], ...] sorted desc
+function dayApps() {
+  const devs = state.day.screen.devices;
+  const keys = Object.keys(devs).filter((k) =>
+    state.device === "all" || (state.device === "phone" ? k === "phone" : k.startsWith("pc:")));
+  const merged = {};
+  for (const k of keys) for (const [a, s] of devs[k].apps) {
+    const id = `${a}\u0000${k === "phone" ? "phone" : "pc"}`;
+    merged[id] = (merged[id] || 0) + s;
+  }
+  const list = Object.entries(merged).map(([id, s]) => { const [a, k] = id.split("\u0000"); return [a, s, k]; })
+    .sort((a, b) => b[1] - a[1]);
+  return { list, total: keys.reduce((s, k) => s + devs[k].total, 0) };
+}
+
+// one colour per app, shared by the week chart and the top-apps list:
+// ranked by time over the shown week (+ the viewed day), top N get palette colours, the rest is "другое"
+function buildColors() {
+  OTHER_COLOR = getComputedStyle(document.documentElement).getPropertyValue("--other-app").trim() || OTHER_COLOR;
+  const tot = {};
+  for (const w of state.week) for (const [a, s] of Object.entries(w.apps)) tot[a] = (tot[a] || 0) + s;
+  for (const [a, s] of dayApps().list) tot[a] = (tot[a] || 0) + s;
+  state.colors = {};
+  Object.entries(tot).sort((a, b) => b[1] - a[1]).slice(0, APP_COLORS.length)
+    .forEach(([a], i) => { state.colors[a] = APP_COLORS[i]; });
+}
+const colorOf = (a) => state.colors[a] || OTHER_COLOR;
+
+function renderActivity() {
+  $("#act-dev").innerHTML = devTabs();
+  const first = parseD(state.week[0].date), last = parseD(state.week[6].date);
+  const fmt = (d, withMonth) => d.toLocaleDateString(LOC, withMonth ? { day: "numeric", month: "short" } : { day: "numeric" });
+  const range = first.getMonth() === last.getMonth() ? `${fmt(first)}–${fmt(last, true)}` : `${fmt(first, true)} – ${fmt(last, true)}`;
+  const weekTotal = state.week.reduce((s, w) => s + Object.values(w.apps).reduce((a, v) => a + v, 0), 0);
+  const thisWeek = state.weekEnd === sundayOf(state.today);
+  $("#act-sub").textContent = `${thisWeek ? t("эта неделя") : range} · ${dur(weekTotal)}`;
+  $("#act-sub").title = range;
+  $("#week-next").disabled = state.weekEnd >= sundayOf(state.today);
+  $("#act-legend").innerHTML = `<span>${t("цвета — как в топе приложений")}</span><span><i style="background:${OTHER_COLOR}"></i>${t("другое")}</span>`;
+  const week = state.week;
+  const totals = week.map((w) => Object.values(w.apps).reduce((s, v) => s + v, 0) / 3600);
+  const maxH = Math.max(2, Math.ceil(Math.max(...totals) / 2) * 2);
+  const W = 320, H = 230, L = 26, B = 22, T = 6;
+  const ch = H - B - T, cw = W - L;
+  const slot = cw / 7, bw = slot * 0.62;
+  let svg = "";
+  for (let i = 0; i <= 4; i++) {
+    const v = (maxH / 4) * i, y = T + ch - (v / maxH) * ch;
+    svg += `<line class="grid" x1="${L}" x2="${W}" y1="${y}" y2="${y}"/><text x="0" y="${y + 3.5}">${+v.toFixed(1)}h</text>`;
+  }
+  week.forEach((w, i) => {
+    const x = L + slot * i + (slot - bw) / 2;
+    if (w.date === state.date) svg += `<rect class="sel-day" x="${L + slot * i + 2}" y="${T}" width="${slot - 4}" height="${ch}" rx="3"/>`;
+    const dayTip = `${parseD(w.date).toLocaleDateString(LOC, { weekday: "short", day: "numeric", month: "short" })} · ${t("всего")} ${dur(totals[i] * 3600)}`;
+    const clickable = w.date <= state.today;
+    // background hit-area first, so the coloured segments on top get their own hover
+    if (clickable) svg += `<rect x="${L + slot * i}" y="${T}" width="${slot}" height="${ch}" fill="transparent" data-bar="${w.date}" data-tip="${esc(dayTip)}" style="cursor:pointer"/>`;
+    let y = T + ch;
+    const ranked = Object.entries(w.apps).filter(([a]) => state.colors[a]).sort((a, b) => b[1] - a[1]);
+    const other = Object.entries(w.apps).filter(([a]) => !state.colors[a]).reduce((s, [, v]) => s + v, 0);
+    for (const [a, sec, c] of [...ranked.map(([a, v]) => [a, v, state.colors[a]]), [t("другое"), other, OTHER_COLOR]]) {
+      const h = (sec / 3600 / maxH) * ch;
+      if (h <= 0.3) { y -= Math.max(0, h); continue; }
+      y -= h;
+      svg += `<rect class="seg" x="${x}" y="${y}" width="${bw}" height="${h}" fill="${c}" stroke="var(--card)" stroke-width="0.4"
+        data-bar="${w.date}" data-tip="${esc(a)} · ${dur(sec)}" data-tip-color="${c}" style="cursor:pointer"/>`;
+    }
+    const lbl = parseD(w.date).toLocaleDateString(LOC, { weekday: "short" }) + " " + parseD(w.date).getDate();
+    svg += `<text x="${L + slot * i + slot / 2}" y="${H - 5}" text-anchor="middle">${lbl}</text>`;
+  });
+  $("#act-chart").innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${t("Экранное время за 7 дней")}">${svg}</svg>`;
+}
+
+// ---------- top apps ----------
+
+function renderApps() {
+  $("#apps-tabs").innerHTML = devTabs();
+  const { list, total } = dayApps();
+  const apps = list.slice(0, 12);
+  if (!apps.length) {
+    $("#apps-sub").textContent = t("нет данных");
+    $("#apps-bar").innerHTML = "";
+    $("#apps").innerHTML = `<li class="hint">${t("За этот день данных нет.")}</li>`;
+    return;
+  }
+  $("#apps-sub").textContent = `${t("всего")} ${dur(total)}`;
+  $("#apps-bar").innerHTML = apps.map(([a, s]) =>
+    `<i style="width:${(s / total * 100).toFixed(2)}%;background:${colorOf(a)}" data-tip="${esc(a)} · ${dur(s)}" data-tip-color="${colorOf(a)}"></i>`).join("");
+  const showDev = state.device === "all";
+  $("#apps").innerHTML = apps.map(([a, s, k]) => `<li>
+    <i class="sq" style="background:${colorOf(a)}"></i>
+    <span class="name" title="${esc(a)}">${esc(a)}${showDev ? ` <span class="dev">${k === "phone" ? "📱" : "💻"}</span>` : ""}</span>
+    <span class="val">${dur(s)}</span></li>`).join("");
+}
+
+// ---------- weather ----------
+async function loadWeather() {
+  try {
+    const w = await api("/api/weather");
+    if (!w.configured) {
+      $("#wx-title").textContent = t("погода");
+      $("#wx").innerHTML = `<span class="hint">${t("Укажи город в настройках")}</span>`;
+      return;
+    }
+    $("#wx-title").textContent = `${t("погода")} · ${(w.city || "").split(",")[0].toLowerCase()}`;
+    if (w.error) { $("#wx").innerHTML = `<span class="hint">${t("Погода недоступна")}</span>`; return; }
+    const d0 = w.days[0];
+    const cell = (l, v) => `<div><small>${l}</small><b>${v}</b></div>`;
+    $("#wx").innerHTML = [
+      cell(t("сейчас"), `${w.icon} ${w.temp}°C`),
+      cell(t("условия"), esc(((LANG === "en" && w.text_en) || w.text).toLowerCase())),
+      cell(t("макс"), `${d0.max}°C`),
+      cell(t("мин"), `${d0.min}°C`),
+      cell(t("осадки"), `${w.precip_mm ?? 0} ${t("мм")}`),
+      cell(t("ветер до"), `${w.wind_max} ${t("м/с")}`),
+      cell(t("восход"), w.sunrise),
+      cell(t("закат"), w.sunset),
+    ].join("");
+  } catch { $("#wx").innerHTML = `<span class="hint">${t("Погода недоступна")}</span>`; }
+}
+
+// ---------- habits: one year grid per habit ----------
+function renderHabits() {
+  const y = state.year;
+  $("#year-label").textContent = y;
+  $("#year-next").disabled = y >= Number(state.today.slice(0, 4));
+  const habits = state.yearData.habits;
+  const dayInfo = Object.fromEntries(state.day.habits.map((h) => [h.id, h]));
+  if (!habits.length) {
+    $("#habit-grids").innerHTML = `<p class="hint">${t("Добавь первую привычку ниже — например «спорт», «чтение», «медитация».")}</p>`;
+    return;
+  }
+  const jan1 = new Date(y, 0, 1);
+  const lead = (jan1.getDay() + 6) % 7;
+  const nDays = Math.round((new Date(y + 1, 0, 1) - jan1) / 864e5);
+  const weeks = Math.ceil((lead + nDays) / 7);
+  const months = MONTHS.map((m, i) => {
+    const idx = lead + Math.round((new Date(y, i, 1) - jan1) / 864e5);
+    return `<span style="grid-column:${Math.floor(idx / 7) + 1} / span 4">${m}</span>`;
+  }).join("");
+  const dows = (LANG === "en" ? ["Mon", "", "Wed", "", "Fri", "", ""] : ["пн", "", "ср", "", "пт", "", ""]).map((d) => `<span>${d}</span>`).join("");
+
+  $("#habit-grids").innerHTML = habits.map((h) => {
+    const done = new Set(h.dates);
+    const info = dayInfo[h.id] || {};
+    let cells = "<i class='pad'></i>".repeat(lead);
+    for (let i = 0; i < nDays; i++) {
+      const ds = fmtD(new Date(y, 0, 1 + i));
+      const cls = ds > state.today ? "fut" : done.has(ds) ? "on" : "";
+      cells += `<i class="${cls}${ds === state.date ? " sel" : ""}" ${ds > state.today ? "" : `data-hd="${h.id}|${ds}"`} title="${ds}"></i>`;
+    }
+    return `<div class="habit">
+      <div class="habit-name">
+        <button class="${info.done ? "on" : ""}" data-habit="${h.id}" title="${t("Отметить за")} ${state.date}">${info.done ? "✓" : ""}</button>
+        <span>${esc(h.emoji)} ${esc(h.name)}${info.streak > 1 ? ` <span class="streak">· ${info.streak} ${t("дн")}</span>` : ""}</span>
+      </div>
+      <div class="yr"><div class="yr-inner" style="--weeks:${weeks}">
+        <div class="yr-months">${months}</div>
+        <div class="yr-dows">${dows}</div>
+        <div class="yr-cells">${cells}</div>
+      </div></div>
+    </div>`;
+  }).join("");
+  // on narrow screens the grid scrolls: show the most recent months
+  document.querySelectorAll(".yr").forEach((el) => { el.scrollLeft = el.scrollWidth; });
+}
+
+// ---------- tasks ----------
+function renderTasks() {
+  const { tasks, date } = state.day;
+  const open = tasks.filter((t) => !t.done_on).length, done = tasks.length - open;
+  $("#tasks-sub").textContent = `${open} ${t("открыто")} · ${done} ${t("сделано")}`;
+  const big = state.view === "tasks";
+  const item = (t) => {
+    let badge = "";
+    if (t.due && !t.done_on) {
+      const lbl = t.due === date ? tr("сегодня") : parseD(t.due).toLocaleDateString(LOC, { day: "numeric", month: "short" });
+      badge = `<span class="badge ${t.due < date ? "over" : ""}">${lbl}</span>`;
+    }
+    return `<li class="${t.done_on ? "done" : ""}">
+      <input type="checkbox" data-task="${t.id}" ${t.done_on ? "checked" : ""}>
+      <span class="grow">${esc(t.title)}</span>${badge}
+      <button class="x" data-del-task="${t.id}" title="${tr("Удалить")}">×</button></li>`;
+  };
+  if (!tasks.length) { $("#tasks").innerHTML = `<li class="empty">${t("задач нет")}</li>`; return; }
+  if (!big) { $("#tasks").innerHTML = tasks.map(item).join(""); return; }
+  const groups = [
+    [t("просрочено"), (t) => !t.done_on && t.due && t.due < date],
+    [t("сегодня"), (t) => !t.done_on && t.due === date],
+    [t("предстоящие"), (t) => !t.done_on && t.due && t.due > date],
+    [t("без срока"), (t) => !t.done_on && !t.due],
+    [t("сделано"), (t) => !!t.done_on],
+  ];
+  $("#tasks").innerHTML = groups.map(([name, f]) => {
+    const g = tasks.filter(f);
+    return g.length ? `<li class="group">${name} <span>${g.length}</span></li>` + g.map(item).join("") : "";
+  }).join("");
+}
+
+// ---------- calendar events ----------
+function renderEvents() {
+  const { events, date } = state.day;
+  $("#events-sub").textContent = parseD(date).toLocaleDateString(LOC, { day: "numeric", month: "long" });
+  if (!events.length) {
+    $("#events").innerHTML = `<li class="empty">${state.settings.ics_urls ? tr("событий нет") : tr("календарь не подключён — добавь iCal-ссылку в настройках")}</li>`;
+    return;
+  }
+  const t = (s) => new Date(s).toLocaleTimeString(LOC, { hour: "2-digit", minute: "2-digit" });
+  $("#events").innerHTML = events.map((e) => `<li>
+    <span class="ev-time">${e.all_day ? tr("весь день") : `${t(e.start)}${e.end ? "–" + t(e.end) : ""}`}</span>
+    <span class="grow">${esc(e.title)}${e.location ? `<div class="meta">${esc(e.location)}</div>` : ""}</span></li>`).join("");
+}
+
+// ---------- month heatmap ----------
+async function loadMonth() {
+  const m = await api(`/api/month?month=${state.month}`);
+  const [y, mo] = state.month.split("-").map(Number);
+  const first = new Date(y, mo - 1, 1);
+  $("#month-label").textContent = first.toLocaleDateString(LOC, { month: "long", year: "numeric" }).replace(/\s*г\.$/, "");
+  $("#month-metric").value = state.metric;
+  const daysIn = new Date(y, mo, 0).getDate();
+  const lead = (first.getDay() + 6) % 7;
+  const val = (x) => {
+    if (!x) return null;
+    if (state.metric === "habits") return m.habits_total ? (x.habits || 0) / m.habits_total : null;
+    return (state.device === "phone" ? 0 : x.pc || 0) + (state.device === "pc" ? 0 : x.phone || 0) || null;
+  };
+  const label = (v) => !v ? "" : state.metric === "habits" ? Math.round(v * 100) + "%" : dur(v);
+  const vals = Object.values(m.days).map(val).filter((v) => v != null);
+  const max = state.metric === "habits" ? 1 : Math.max(1, ...vals);
+  const color = state.metric === "habits" ? "var(--yes)" : "var(--c-browsing)";
+  const big = state.view === "calendar";
+  const t = (s) => new Date(s).toLocaleTimeString(LOC, { hour: "2-digit", minute: "2-digit" });
+  const evHtml = (ds) => {
+    const evs = (m.events || {})[ds] || [];
+    const shown = evs.slice(0, 4);
+    return shown.map((e) => e.all_day || e.start.slice(0, 10) !== ds
+      ? `<div class="ev allday" title="${esc(e.title)}">${esc(e.title)}</div>`
+      : `<div class="ev" title="${t(e.start)} ${esc(e.title)}"><b>${t(e.start)}</b>${esc(e.title)}</div>`).join("")
+      + (evs.length > shown.length ? `<div class="more">+ ${tr("ещё")} ${evs.length - shown.length}</div>` : "");
+  };
+  $("#month").classList.toggle("big", big);
+
+  // Monday 2024-01-01 .. Sunday 2024-01-07, named in the UI language
+  const dowNames = [1, 2, 3, 4, 5, 6, 7].map((i) => new Date(2024, 0, i).toLocaleDateString(LOC, { weekday: big ? "long" : "short" }).replace(".", ""));
+  let cells = dowNames.map((d) => `<div class="dow">${d}</div>`).join("") + "<div class='blank'></div>".repeat(lead);
+  for (let d = 1; d <= daysIn; d++) {
+    const ds = `${state.month}-${String(d).padStart(2, "0")}`;
+    const v = val(m.days[ds]);
+    const fut = ds > state.today;
+    const pct = !v ? 0 : Math.round((big ? 6 : 15) + (big ? 22 : 70) * Math.min(1, v / max));
+    const bg = !v ? (big ? "background:var(--card)" : "") : `background:color-mix(in srgb, ${color} ${pct}%, ${big ? "var(--card)" : "var(--future)"})`;
+    const cls = `day ${ds === state.date ? "sel" : ""} ${ds === state.today ? "today" : ""} ${fut && !big ? "fut" : ""}`;
+    cells += big
+      ? `<div class="${cls}" data-day="${ds}" style="${bg}"><div class="day-top"><span class="n">${d}</span><span class="v">${label(v)}</span></div>${evHtml(ds)}</div>`
+      : `<div class="${cls}" ${fut ? "" : `data-day="${ds}"`} style="${bg}"><span class="n">${d}</span><span class="v">${label(v)}</span></div>`;
+  }
+  const trail = (7 - ((lead + daysIn) % 7)) % 7;
+  if (big) cells += "<div class='blank'></div>".repeat(trail);
+  $("#month").innerHTML = cells;
+}
+
+// ---------- views ----------
+function applyView() {
+  const v = (location.hash.slice(1) || "overview");
+  state.view = ["overview", "calendar", "tasks", "pomodoro", "activity", "habits"].includes(v) ? v : "overview";
+  for (const v of ["overview", "calendar", "tasks", "pomodoro"]) $("#board").classList.toggle(v, state.view === v);
+  document.querySelectorAll("#board .card").forEach((c) => { c.hidden = !c.dataset.v.split(" ").includes(state.view); });
+  document.querySelectorAll("#nav a[data-view]").forEach((a) => a.classList.toggle("on", a.dataset.view === state.view));
+  if (VIEW_METRIC[state.view]) state.metric = VIEW_METRIC[state.view];
+  if (state.day) renderTasks();
+  if (state.day && !$("#c-month").hidden) loadMonth();
+}
+
+// ---------- settings ----------
+async function openSettings() {
+  const s = await api("/api/settings");
+  state.settings = s;
+  const f = $("#settings-form");
+  f.city.value = s.city;
+  f.day_start_hour.value = s.day_start_hour;
+  f.ics_urls.value = s.ics_urls.split(",").filter(Boolean).join("\n");
+  f.aw_urls.value = s.aw_urls.split(",").filter(Boolean).join("\n");
+  $("#settings-error").textContent = "";
+  await renderHabitAdmin();
+  $("#settings").showModal();
+}
+
+async function renderHabitAdmin() {
+  const hs = await api("/api/habits");
+  $("#habit-admin").innerHTML = hs.length ? hs.map((h) => `<li>
+    <span class="grow" style="${h.archived ? "color:var(--faint)" : ""}">${esc(h.emoji)} ${esc(h.name)}</span>
+    <button type="button" class="ghost" data-archive="${h.id}" data-val="${h.archived ? 0 : 1}">${h.archived ? t("вернуть") : t("в архив")}</button>
+    <button type="button" class="ghost" data-del-habit="${h.id}" style="color:var(--bad)">${t("удалить")}</button></li>`).join("")
+    : `<li class="empty">${t("привычек пока нет")}</li>`;
+}
+
+async function saveSettings(e) {
+  e.preventDefault();
+  const f = $("#settings-form");
+  const lines = (v) => v.split("\n").map((x) => x.trim()).filter(Boolean).join(",");
+  const body = { values: { day_start_hour: f.day_start_hour.value || "4", ics_urls: lines(f.ics_urls.value), aw_urls: lines(f.aw_urls.value) } };
+  if (f.city.value.trim() !== (state.settings.city || "")) body.city = f.city.value;
+  try {
+    state.settings = await api("/api/settings", { method: "PUT", body });
+    $("#settings").close();
+    loadWeather(); load();
+  } catch (err) {
+    $("#settings-error").textContent = err.message;
+  }
+}
+
+// ---------- events ----------
+function goto(ds, keepWeek = false) {
+  state.date = ds;
+  if (!keepWeek) state.weekEnd = null;
+  state.year = Number(ds.slice(0, 4));
+  state.month = ds.slice(0, 7);
+  load();
+}
+
+function bind() {
+  window.addEventListener("hashchange", applyView);
+  $("#prev").onclick = () => goto(addDays(state.date, -1));
+  $("#next").onclick = () => goto(addDays(state.date, 1));
+  $("#date-input").onchange = (e) => e.target.value && goto(e.target.value);
+  $("#refresh").onclick = () => { load(); loadWeather(); };
+  $("#settings-btn").onclick = (e) => { e.preventDefault(); openSettings(); };
+  $("#settings-save").onclick = saveSettings;
+
+  $("#week-prev").onclick = () => shiftWeek(-1);
+  $("#week-next").onclick = () => shiftWeek(1);
+  $("#year-prev").onclick = () => { state.year--; load(); };
+  $("#year-next").onclick = () => { state.year++; load(); };
+  const shiftMonth = (n) => { const d = parseD(state.month + "-01"); d.setMonth(d.getMonth() + n); state.month = fmtD(d).slice(0, 7); loadMonth(); };
+  $("#month-prev").onclick = () => shiftMonth(-1);
+  $("#month-next").onclick = () => shiftMonth(1);
+  $("#month-metric").onchange = (e) => { state.metric = e.target.value; loadMonth(); };
+
+  const formJSON = (f) => Object.fromEntries(new FormData(f));
+  $("#task-form").onsubmit = async (e) => {
+    e.preventDefault(); const v = formJSON(e.target);
+    await api("/api/tasks", { method: "POST", body: { title: v.title, due: v.due || null } });
+    e.target.reset(); load();
+  };
+  $("#task-form").due.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); $("#task-form").requestSubmit(); } });
+  $("#habit-form").onsubmit = async (e) => {
+    e.preventDefault(); const v = formJSON(e.target);
+    await api("/api/habits", { method: "POST", body: { name: v.name } });
+    e.target.reset(); load();
+  };
+
+  document.addEventListener("click", async (e) => {
+    const t = e.target.closest("[data-habit],[data-hd],[data-bar],[data-dev],[data-del-task],[data-tab],[data-day],[data-archive],[data-del-habit]");
+    if (!t) return;
+    const ds = t.dataset;
+    if (ds.habit) await api(`/api/habits/${ds.habit}/toggle`, { method: "POST", body: { date: state.date } });
+    else if (ds.hd) { const [id, d] = ds.hd.split("|"); await api(`/api/habits/${id}/toggle`, { method: "POST", body: { date: d } }); }
+    else if (ds.delTask) await api(`/api/tasks/${ds.delTask}`, { method: "DELETE" });
+    else if (ds.dev) { setDevice(ds.dev); return; }
+    else if (ds.bar) { goto(ds.bar, true); return; }
+    else if (ds.day) { goto(ds.day); return; }
+    else if (ds.archive) { await api(`/api/habits/${ds.archive}`, { method: "PATCH", body: { archived: ds.val === "1" } }); await renderHabitAdmin(); }
+    else if (ds.delHabit) {
+      if (!confirm(tr("Удалить привычку вместе со всей историей отметок?"))) return;
+      await api(`/api/habits/${ds.delHabit}`, { method: "DELETE" }); await renderHabitAdmin();
+    }
+    load();
+  });
+
+  document.addEventListener("change", async (e) => {
+    const id = e.target.dataset.task;
+    if (!id) return;
+    await api(`/api/tasks/${id}`, { method: "PATCH", body: { done: e.target.checked, date: state.date } });
+    load();
+  });
+}
+
+// ---------- cursor tooltip ----------
+function bindTooltip() {
+  const tip = document.createElement("div");
+  tip.className = "tip";
+  tip.hidden = true;
+  document.body.append(tip);
+  const show = (e) => {
+    const t = e.target.closest?.("[data-tip]");
+    if (!t) { tip.hidden = true; return; }
+    const c = t.dataset.tipColor;
+    tip.innerHTML = (c ? `<i style="background:${c}"></i>` : "") + esc(t.dataset.tip);
+    tip.hidden = false;
+    const pad = 14, r = tip.getBoundingClientRect();
+    let x = e.clientX + pad, y = e.clientY + pad;
+    if (x + r.width > innerWidth - 4) x = e.clientX - r.width - pad;
+    if (y + r.height > innerHeight - 4) y = e.clientY - r.height - pad;
+    tip.style.left = x + "px"; tip.style.top = y + "px";
+  };
+  document.addEventListener("mousemove", show);
+  document.addEventListener("mouseleave", () => { tip.hidden = true; });
+  document.addEventListener("scroll", () => { tip.hidden = true; }, true);
+}
+
+document.addEventListener("themechange", () => { if (state.day) { buildColors(); renderActivity(); renderApps(); } });
+
+function tick() {
+  $("#clock").textContent = new Date().toLocaleTimeString(LOC, { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+}
+
+// ---------- boot ----------
+(async function main() {
+  bind();
+  bindTooltip();
+  applyView();
+  tick(); setInterval(tick, 1000);
+  state.settings = await api("/api/settings").catch(() => ({}));
+  await load();
+  loadWeather(); setInterval(loadWeather, 15 * 60_000);
+  setInterval(() => {
+    const busy = document.activeElement.matches("input,textarea,select") || $("#settings").open;
+    if (state.date === state.today && !busy) load();
+  }, 5 * 60_000);
+})();

@@ -1,0 +1,6 @@
+[Unit]
+Description=Daily backup of the dashboard database
+
+[Service]
+Type=oneshot
+ExecStart=/home/asfandiar/dashboard/.venv/bin/python -I /home/asfandiar/dashboard/scripts/backup.py

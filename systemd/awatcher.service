@@ -1,0 +1,12 @@
+[Unit]
+Description=ActivityWatch server + window/AFK watcher (awatcher, GNOME Wayland)
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+ExecStart=%h/.local/bin/awatcher --no-tray -v
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=graphical-session.target

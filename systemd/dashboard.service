@@ -1,0 +1,10 @@
+[Unit]
+Description=Productivity dashboard (web)
+After=network-online.target
+
+[Service]
+ExecStart=/home/asfandiar/dashboard/run.sh
+Restart=on-failure
+
+[Install]
+WantedBy=default.target

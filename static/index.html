@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Дашборд</title>
+  <link rel="stylesheet" href="/static/style.css?v=4">
+  <script src="/static/i18n.js?v=4"></script>
+</head>
+<body>
+<div class="shell">
+  <main>
+    <header class="head">
+      <h1><span id="h-date"></span> <span class="season" id="h-season"></span> <span class="clock" id="clock"></span></h1>
+      <div class="sub" id="h-sub"></div>
+    </header>
+
+    <div class="errors" id="errors" hidden></div>
+
+    <div class="board" id="board">
+      <section class="card" id="c-activity" data-v="overview activity">
+        <div class="card-head">
+          <div><h2>экранное время</h2><div class="sub" id="act-sub"></div></div>
+          <div class="yearnav">
+            <button class="link" id="week-prev" title="Предыдущая неделя">‹</button><button class="link" id="week-next" title="Следующая неделя">›</button>
+          </div>
+        </div>
+        <div class="tabs" id="act-dev"></div>
+        <div class="legend" id="act-legend"></div>
+        <div id="act-chart"></div>
+      </section>
+
+      <section class="card" id="c-apps" data-v="overview activity">
+        <div class="card-head">
+          <div><h2>топ приложений</h2><div class="sub" id="apps-sub"></div></div>
+        </div>
+        <div class="tabs" id="apps-tabs"></div>
+        <div class="stackbar" id="apps-bar"></div>
+        <ul class="apps" id="apps"></ul>
+      </section>
+
+      <section class="card" id="c-weather" data-v="overview">
+        <div class="card-head">
+          <h2 id="wx-title">погода</h2>
+          <span class="credit">Open-Meteo · CC BY 4.0</span>
+        </div>
+        <div class="wx" id="wx"></div>
+      </section>
+
+      <section class="card" id="c-habits" data-v="overview habits">
+        <div class="card-head">
+          <h2>привычки</h2>
+          <div class="yearnav">
+            <button class="link" id="year-prev">‹</button><span id="year-label"></span><button class="link" id="year-next">›</button>
+          </div>
+        </div>
+        <div id="habit-grids"></div>
+        <div class="habit-foot">
+          <span class="legend"><span><i class="sw on"></i>да</span><span><i class="sw"></i>нет</span></span>
+          <form class="inline" id="habit-form">
+            <input name="name" placeholder="+ новая привычка" required maxlength="80">
+          </form>
+        </div>
+      </section>
+
+      <section class="card" id="c-tasks" data-v="overview tasks">
+        <div class="card-head"><div><h2>задачи</h2><div class="sub" id="tasks-sub"></div></div></div>
+        <form class="inline row" id="task-form">
+          <input name="title" placeholder="+ новая задача" required maxlength="300">
+          <input name="due" type="date" title="Срок">
+        </form>
+        <ul class="list" id="tasks"></ul>
+      </section>
+
+      <section class="card" id="c-events" data-v="overview">
+        <div class="card-head"><div><h2>календарь</h2><div class="sub" id="events-sub"></div></div></div>
+        <ul class="list" id="events"></ul>
+      </section>
+
+
+      <section class="card" id="c-pomo" data-v="pomodoro">
+        <div class="pomo-modes" id="pomo-modes">
+          <button data-pmode="focus">фокус</button>
+          <button data-pmode="short">перерыв</button>
+          <button data-pmode="long">длинный перерыв</button>
+        </div>
+        <div class="pomo-ring">
+          <svg viewBox="0 0 260 260" aria-hidden="true">
+            <circle cx="130" cy="130" r="118" class="track"/>
+            <circle cx="130" cy="130" r="118" class="prog" id="pomo-prog" transform="rotate(-90 130 130)"/>
+          </svg>
+          <div class="pomo-center">
+            <div class="pomo-time" id="pomo-time">25:00</div>
+            <div class="pomo-sub" id="pomo-sub">фокус</div>
+          </div>
+        </div>
+        <div class="pomo-dots" id="pomo-dots" title="до длинного перерыва"></div>
+        <input class="pomo-label" id="pomo-label" list="pomo-tasks" maxlength="200" placeholder="над чем работаешь?">
+        <datalist id="pomo-tasks"></datalist>
+        <div class="pomo-ctrl">
+          <button class="ghost round" id="pomo-reset" title="Сбросить">↺</button>
+          <button class="pomo-main" id="pomo-toggle">старт</button>
+          <button class="ghost round" id="pomo-skip" title="Завершить (засчитать прошедшее время)">⏭</button>
+        </div>
+        <div class="pomo-hint">пробел — старт / пауза</div>
+        <form class="pomo-cfg" id="pomo-cfg">
+          <label>фокус<input name="pomo_focus" type="number" min="1" max="180"></label>
+          <label>перерыв<input name="pomo_short" type="number" min="1" max="60"></label>
+          <label>длинный<input name="pomo_long" type="number" min="1" max="120"></label>
+          <label>каждые<input name="pomo_every" type="number" min="2" max="12"></label>
+          <label class="chk"><input name="pomo_autostart" type="checkbox">автостарт</label>
+        </form>
+      </section>
+
+      <section class="card" id="c-pomo-stats" data-v="pomodoro">
+        <div class="card-head"><div><h2>статистика</h2><div class="sub" id="pomo-stats-sub"></div></div></div>
+        <div class="stats2" id="pomo-today"></div>
+        <h3 class="mini">последние 7 дней</h3>
+        <div class="pbars" id="pomo-week"></div>
+        <h3 class="mini">сессии сегодня</h3>
+        <ul class="list" id="pomo-sessions"></ul>
+      </section>
+
+      <section class="card" id="c-month" data-v="calendar activity">
+        <div class="card-head">
+          <div class="yearnav">
+            <button class="link" id="month-prev">‹</button><h2 id="month-label"></h2><button class="link" id="month-next">›</button>
+          </div>
+          <select id="month-metric">
+            <option value="habits">привычки</option>
+            <option value="screen">экранное время</option>
+          </select>
+        </div>
+        <div class="month" id="month"></div>
+      </section>
+    </div>
+  </main>
+
+  <aside class="nav">
+    <nav id="nav">
+      <a href="#overview" data-view="overview">Обзор</a>
+      <a href="#calendar" data-view="calendar">Календарь</a>
+      <a href="#tasks" data-view="tasks">Задачи</a>
+      <a href="#activity" data-view="activity">Экранное время</a>
+      <a href="#habits" data-view="habits">Привычки</a>
+      <a href="#pomodoro" data-view="pomodoro">Помодоро <span class="nav-pomo" id="nav-pomo"></span></a>
+      <a href="#" id="settings-btn">Настройки</a>
+    </nav>
+    <div>
+    <div class="prefs" id="prefs"></div>
+    <div class="nav-foot">
+      <div class="datepick">
+        <button class="link" id="prev" title="Предыдущий день">‹</button>
+        <label class="datebox">📅 <span id="date-short"></span><input type="date" id="date-input"></label>
+        <button class="link" id="next" title="Следующий день">›</button>
+      </div>
+      <button class="link" id="refresh" title="Обновить">↻</button>
+    </div>
+    </div>
+  </aside>
+</div>
+
+<dialog id="settings">
+  <form method="dialog" id="settings-form">
+    <h2>настройки</h2>
+    <label>город (для погоды)
+      <input name="city" placeholder="например, Алматы">
+    </label>
+    <label>начало дня, час
+      <input name="day_start_hour" type="number" min="0" max="12">
+      <small>до этого часа время считается предыдущим днём</small>
+    </label>
+    <label>ссылки на календари (iCal), по одной в строке
+      <textarea name="ics_urls" rows="3" placeholder="https://calendar.google.com/calendar/ical/…/basic.ics"></textarea>
+      <small>Google Календарь → настройки календаря → «Секретный адрес в формате iCal»</small>
+    </label>
+    <label>серверы ActivityWatch, по одному в строке
+      <textarea name="aw_urls" rows="2"></textarea>
+    </label>
+    <h3>привычки</h3>
+    <ul class="list" id="habit-admin"></ul>
+    <div class="settings-error" id="settings-error"></div>
+    <div class="row end">
+      <button value="cancel" class="ghost">закрыть</button>
+      <button id="settings-save" value="default">сохранить</button>
+    </div>
+  </form>
+</dialog>
+
+<script src="/static/app.js?v=4"></script>
+<script src="/static/pomodoro.js?v=4"></script>
+</body>
+</html>
