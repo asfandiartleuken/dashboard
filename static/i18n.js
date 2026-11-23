@@ -46,7 +46,7 @@ const EN = {
   // habits
   "привычки": "habits", "да": "yes", "нет": "no", "+ новая привычка": "+ new habit",
   "Добавь первую привычку ниже — например «спорт», «чтение», «медитация».": "Add your first habit below — e.g. “workout”, “reading”, “meditation”.",
-  "Отметить за": "Mark for", "фокуса": "of focus", "мин": "min", "отмечается автоматически": "tracked automatically",
+  "Отметить за": "Mark for", "серия": "streak", "меньше": "less", "больше": "more", "фокуса": "of focus", "мин": "min", "отмечается автоматически": "tracked automatically",
   "как отмечать": "how it is tracked", "вручную": "manual", "авто: ≥ N помидоров": "auto: ≥ N pomodoros",
   "авто: ≥ N мин фокуса": "auto: ≥ N min of focus", "авто: ≥ N задач сделано": "auto: ≥ N tasks done",
   "авто: экранное время ≤ N мин": "auto: screen time ≤ N min", "дн": "d",

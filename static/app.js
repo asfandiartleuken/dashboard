@@ -329,9 +329,17 @@ function renderHabits() {
     return `<div class="habit">
       <div class="habit-name">
         ${h.auto_kind
-          ? `<button class="auto ${info.done ? "on" : ""}" disabled title="${t("отмечается автоматически")}: ${esc(autoRule(h))}">${info.done ? "✓" : "⚡"}</button>`
+          ? `<button class="auto ${info.done ? "on" : ""}" disabled title="${t("отмечается автоматически")}: ${esc(autoRule(h))}">${info.done ? "✓" : ""}</button>`
           : `<button class="${info.done ? "on" : ""}" data-habit="${h.id}" title="${t("Отметить за")} ${state.date}">${info.done ? "✓" : ""}</button>`}
-        <span>${esc(h.emoji)} ${esc(h.name)}${h.auto_kind ? ` <span class="auto-rule">${esc(autoRule(h))}</span>` : ""}${info.streak > 1 ? ` <span class="streak">· ${info.streak} ${t("дн")}</span>` : ""}</span>
+        <span class="hn-text">
+          <span class="hn-title">${esc(h.emoji)} ${esc(h.name)}</span>
+          ${h.auto_kind ? `<span class="hn-meta">⚡ ${esc(autoRule(h))}</span>` : ""}
+          <span class="hn-meta">${(() => {
+            const total = h.dates.filter((d) => d <= state.today).length;
+            const days = LANG === "en" ? `${total} day${total === 1 ? "" : "s"} in ${y}` : `${total} ${plural(total, "день", "дня", "дней")} за ${y}`;
+            return info.streak > 1 ? `${days} · ${t("серия")} ${info.streak}` : days;
+          })()}</span>
+        </span>
       </div>
       <div class="yr"><div class="yr-inner" style="--weeks:${weeks}">
         <div class="yr-months">${months}</div>
@@ -340,6 +348,11 @@ function renderHabits() {
       </div></div>
     </div>`;
   }).join("");
+  // legend: an intensity scale when a platform habit is shown, otherwise yes/no
+  const anyLevels = habits.some((h) => h.levels);
+  $("#c-habits .habit-foot .legend").innerHTML = anyLevels
+    ? `<span class="scale">${t("меньше")} <i style="background:var(--no)"></i><i style="background:var(--g1)"></i><i style="background:var(--g2)"></i><i style="background:var(--g3)"></i><i style="background:var(--g4)"></i> ${t("больше")}</span>`
+    : `<span><i class="sw on"></i>${t("да")}</span><span><i class="sw"></i>${t("нет")}</span>`;
   // on narrow screens the grid scrolls: show the most recent months
   document.querySelectorAll(".yr").forEach((el) => { el.scrollLeft = el.scrollWidth; });
 }
