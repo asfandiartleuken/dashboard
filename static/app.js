@@ -587,7 +587,15 @@ function bind() {
     if (k === "screen_max") $("#habit-target").innerHTML = $("#goal-target").innerHTML;
   };
   $("#habit-kind").onchange = syncHabitForm;
-  $("#habit-value").onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); $("#habit-form").requestSubmit(); } };
+  // forms with several fields don't submit on Enter by themselves — do it explicitly
+  for (const sel of ["#habit-form [name=name]", "#habit-value", "#task-form [name=title]", "#goal-form [name=limit]"]) {
+    $(sel).addEventListener("keydown", (e) => {
+      if (e.key !== "Enter" || e.isComposing) return;
+      e.preventDefault();
+      const f = e.target.form;
+      if (f.reportValidity()) f.requestSubmit();
+    });
+  }
 
   document.addEventListener("click", async (e) => {
     const ha = e.target.closest("[data-hide-app]");

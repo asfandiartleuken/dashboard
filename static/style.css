@@ -467,3 +467,7 @@ kbd { font: 11.5px var(--mono); background: var(--hover); border: 1px solid var(
 .yr-cells i.l2 { background: color-mix(in srgb, var(--yes) 60%, var(--no)); }
 .yr-cells i.l3 { background: var(--yes); }
 .yr-cells i.l4 { background: color-mix(in srgb, var(--yes) 65%, #000); }
+
+#habit-form { flex: 1; justify-content: flex-end; }
+#habit-form [name=name] { flex: 1 1 12em; min-width: 8em; text-align: left; }
+#habit-form #habit-kind { flex: 0 1 auto; max-width: 16em; }
