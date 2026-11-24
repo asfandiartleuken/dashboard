@@ -759,4 +759,20 @@ function tick() {
     const busy = document.activeElement.matches("input,textarea,select") || $("#settings").open;
     if (state.date === state.today && !busy) load();
   }, 5 * 60_000);
+  watchVersion();
 })();
+
+// A tab left open across an update would keep running the old code (e.g. a timer without the server alarm).
+// Reload when the frontend changes, unless the user is typing; timer state lives in localStorage and survives.
+async function watchVersion() {
+  const get = () => api("/api/version").then((r) => r.v).catch(() => null);
+  const first = await get();
+  if (first == null) return;
+  const check = async () => {
+    const v = await get();
+    const busy = document.activeElement.matches("input,textarea,select") || $("#settings").open;
+    if (v != null && v !== first && !busy) location.reload();
+  };
+  setInterval(check, 60_000);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) check(); });
+}

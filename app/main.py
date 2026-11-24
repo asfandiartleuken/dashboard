@@ -856,6 +856,12 @@ class NoCacheStatic(StaticFiles):
 app.mount("/static", NoCacheStatic(directory=STATIC), name="static")
 
 
+@app.get("/api/version")
+def version():
+    """Changes whenever a frontend file changes: open tabs reload themselves to pick up new code."""
+    return {"v": max(int(f.stat().st_mtime) for f in STATIC.iterdir() if f.is_file())}
+
+
 @app.get("/")
 def index():
     return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-cache"})
