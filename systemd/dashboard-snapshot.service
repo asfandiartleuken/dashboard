@@ -3,7 +3,7 @@ Description=Import phone data (aw-sync) and save screen time into the dashboard 
 
 [Service]
 Type=oneshot
-WorkingDirectory=/home/asfandiar/dashboard
+WorkingDirectory=%h/dashboard
 # '-' = keep going even if aw-sync fails (e.g. sync folder empty)
-ExecStartPre=-/home/asfandiar/dashboard/.venv/bin/python -I /home/asfandiar/dashboard/scripts/aw_pull_phone.py
-ExecStart=/home/asfandiar/dashboard/.venv/bin/python -m app.snapshot --days 2
+ExecStartPre=-%h/dashboard/.venv/bin/python -I %h/dashboard/scripts/aw_pull_phone.py
+ExecStart=%h/dashboard/.venv/bin/python -m app.snapshot --days 2

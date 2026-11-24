@@ -1,86 +1,98 @@
-# Дашборд продуктивности
+# Productivity dashboard
 
-Локальный сайт: задачи, помодоро, привычки (годовые сетки), календарь, экранное время (ноутбук и телефон), погода. Работает только на этом компьютере, в интернет ничего не уходит, кроме запросов погоды (Open-Meteo) и календаря (ваша iCal-ссылка).
+A self-hosted personal dashboard for one person on one Linux machine. It brings together tasks, a Pomodoro timer, habits with yearly grids, your calendar, laptop and phone screen time, and the weather. The interface is available in Russian and English.
 
-Адрес: **http://127.0.0.1:8765**
+Everything runs locally. All data stays in one SQLite file on your machine. Only two kinds of request go out: weather from Open-Meteo and your calendar's iCal link. Codeforces, LeetCode and Stepik are fetched only if you connect them.
 
-## Как устроено
+## Features
+
+- **Tasks**: due dates, repeating tasks (daily, weekdays, weekly, monthly), and a ▶ button that starts a Pomodoro for the task.
+- **Pomodoro**: focus, short break and long break, with adjustable lengths and autostart. When the timer ends you get a desktop notification and a sound, even if the tab is in the background or closed. Statistics are kept per day and per week.
+- **Habits**: GitHub-style yearly grids. Habits can also be filled in automatically: ≥ N pomodoros, ≥ N focus minutes, ≥ N tasks done, screen time ≤ N minutes, or activity on Codeforces, LeetCode or Stepik.
+- **Screen time**: laptop and phone time from [ActivityWatch](https://activitywatch.net), grouped by app and category. You can set daily limits and hide apps you don't want counted.
+- **Calendar**: one or more iCal links, for example the secret address of a Google Calendar.
+- **Weekly review**: daily averages compared with the previous week, plus habits, limits and finished tasks.
+- **Logical day**: the day starts at 4:00 by default, so going to bed at 2 a.m. still counts as the previous day.
+- **Keyboard**: `1`–`7` switch sections, `←`/`→` change the day, `T` goes to today, `N` adds a task, `H` adds a habit, `Space` starts or pauses the timer, `?` opens help.
+- **Phone access over Wi-Fi**: other devices on the LAN have to log in with a password.
+
+## How it works
 
 ```
-ActivityWatch (ПК, телефон) ─┐
-iCal-ссылка Google Календаря ─┼─> FastAPI (app/) ─> SQLite (data/dashboard.db) ─> static/ (страница)
-Open-Meteo (погода)          ─┘        ▲
-                  systemd-таймер ──────┘  каждую ночь в 04:05 и раз в час сохраняет экранное время
+ActivityWatch (laptop, phone) ─┐
+iCal calendar links            ─┼─> FastAPI (app/) ─> SQLite (data/dashboard.db) ─> static/ (plain JS page)
+Open-Meteo, coding platforms   ─┘        ▲
+               systemd timers ───────────┘  screen-time snapshots every 15 min, daily DB backup
 ```
 
-- `app/main.py` — API и раздача страницы
-- `app/aw.py` — запросы к ActivityWatch (учитывается только время, когда вы были за компьютером: окна пересекаются с AFK)
-- `app/snapshot.py` — сохраняет итоги экранного времени за день в SQLite: `.venv/bin/python -m app.snapshot --days 30`
-- `app/ext.py` — календарь и погода
-- `data/dashboard.db` — все ваши данные; бэкап = копия этого файла
+| Path | What it does |
+|---|---|
+| `app/main.py` | API and static file serving |
+| `app/aw.py` | ActivityWatch queries. Only active time counts: window events are intersected with AFK. App categories are in `CATEGORIES`. |
+| `app/snapshot.py` | Saves daily screen-time totals to SQLite: `.venv/bin/python -m app.snapshot --days 30` |
+| `app/ext.py` | Calendar and weather |
+| `app/coding.py` | Daily activity from Codeforces, LeetCode and Stepik (public data, no login) |
+| `app/auth.py` | Password login for devices other than localhost |
+| `static/` | The page: `app.js`, `pomodoro.js`, `review.js`, `i18n.js` |
+| `scripts/` | Phone data import and DB backup |
+| `systemd/` | User units for the server, snapshots, backups, ActivityWatch and Syncthing |
 
-«День» начинается в 4:00 (меняется в настройках): если лёг в 2 ночи, это ещё вчерашний день.
+## Requirements
 
-## Управление
+- Linux with systemd. It was developed on Fedora with GNOME on Wayland.
+- Python 3.11 or newer.
+- Optional: ActivityWatch for screen time, and `notify-send` (libnotify) for timer notifications.
+
+## Install
 
 ```bash
-systemctl --user status dashboard            # сервер
-systemctl --user restart dashboard           # после изменения кода
-journalctl --user -u dashboard -f            # логи
-systemctl --user list-timers dashboard-snapshot.timer
-systemctl --user status awatcher            # сбор экранного времени
+git clone https://github.com/<you>/dashboard.git ~/dashboard
+cd ~/dashboard
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+./run.sh            # http://127.0.0.1:8765
 ```
 
-## Экранное время: компьютер (Fedora, GNOME, Wayland) — установлено
+To run it in the background as a user service:
 
-- `~/.local/bin/awatcher` (v0.4.0, bundle: сервер ActivityWatch + сборщики окон/AFK), сервис `systemd/awatcher.service`
-- нужно включённое расширение GNOME **Focused Window D-Bus** (уже стоит)
-- веб-интерфейс ActivityWatch: http://localhost:5600
-- `systemctl --user status awatcher` · `journalctl --user -u awatcher -f`
-- категории приложений для графика: `CATEGORIES` в `app/aw.py`
+```bash
+mkdir -p ~/.config/systemd/user
+cp systemd/dashboard*.service systemd/dashboard*.timer ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now dashboard dashboard-snapshot.timer dashboard-backup.timer
+```
 
-## Экранное время: телефон (OnePlus 12)
+The units expect the repository at `~/dashboard`. If you put it somewhere else, edit the paths in the units. `dashboard.service` listens on `0.0.0.0` so that the phone can reach it. To keep the dashboard on this machine only, remove the `HOST` line.
 
-Цепочка: **ActivityWatch (Android ≥0.14)** пишет `sync.db` в папку → **Syncthing** копирует её в `~/ActivityWatchSync`
-→ `scripts/aw_pull_phone.py` раз в 15 минут копирует базу телефона в `~/.local/share/aw-sync-staging` (папку Syncthing не трогаем: aw-sync переименовал бы `test.db`) и запускает **aw-sync**, который импортирует её в локальный сервер (бакет `…android…-synced-from-…`)
-→ дашборд показывает его как «телефон».
+Useful commands:
 
-Компьютер:
-- Syncthing: `~/.local/bin/syncthing`, сервис `syncthing.service`, интерфейс http://127.0.0.1:8384, папка `aw-sync` = `~/ActivityWatchSync`
-- `.stignore` исключает `/fedora` (данные ПК телефону не нужны: Android пока не умеет их забирать)
-- `aw-sync` запускается перед каждым снимком (`dashboard-snapshot.service`, таймер каждые 15 мин)
-- диагностика: `aw-sync --port 5600 status`
+```bash
+systemctl --user restart dashboard          # after changing the code
+journalctl --user -u dashboard -f           # logs
+systemctl --user list-timers 'dashboard*'
+```
 
-Телефон:
-1. ActivityWatch (Google Play / F-Droid), версия ≥ 0.14 → разрешить «Доступ к истории использования».
-2. В боковом меню ActivityWatch → Sync → включить, выбрать папку, например `Внутренняя память/ActivityWatchSync`.
-3. Syncthing-Fork (Google Play / F-Droid) → добавить устройство по ID компьютера (QR: http://127.0.0.1:8384 → Действия → Показать ID).
-4. На компьютере принять устройство и поделиться папкой `aw-sync`; на телефоне принять папку и указать **ту же** папку `ActivityWatchSync`.
-5. OnePlus: Настройки → Приложения → ActivityWatch и Syncthing → Батарея → «Без ограничений», иначе система их усыпит.
+The data lives in `data/dashboard.db`. A backup is just a copy of that file. `dashboard-backup.timer` copies it every day to `~/.local/share/dashboard-backups/` and keeps 30 copies.
 
-## Календарь
+## Screen time: laptop
 
-Google Календарь → ⚙ настройки календаря → «Интеграция календаря» → **Секретный адрес в формате iCal** → вставить в ⚙ дашборда. Можно несколько ссылок.
+Run any ActivityWatch server on port 5600. On GNOME Wayland, [awatcher](https://github.com/2e3s/awatcher) works well. It bundles the server with window and AFK watchers, and needs the GNOME extension **Focused Window D-Bus**. `systemd/awatcher.service` expects the binary at `~/.local/bin/awatcher`.
 
-## Помодоро
+## Screen time: Android phone
 
-Раздел «Помодоро» (`static/pomodoro.js`): фокус / перерыв / длинный перерыв, длительности и автостарт в самом разделе
-(хранятся в таблице `settings`, ключи `pomo_*`). Завершённые помидоры пишутся в таблицу `pomodoros` (засчитываются в «логический» день).
-Таймер хранит время окончания в `localStorage`, поэтому переживает перезагрузку и синхронизируется между вкладками.
+The chain works like this. **ActivityWatch for Android** (≥ 0.14) writes its database to a sync folder. **Syncthing** copies that folder to `~/ActivityWatchSync`. Every 15 minutes, `scripts/aw_pull_phone.py` copies the phone database to a staging folder and runs **aw-sync**, which imports it into the local ActivityWatch server. The dashboard then shows it as "phone".
 
-## Added later
+1. On the phone, install ActivityWatch and allow usage access. Turn on Sync in its menu and choose a folder, for example `ActivityWatchSync`.
+2. Install Syncthing on both devices. Share that folder between them, and on the laptop set its path to `~/ActivityWatchSync`. You can change the folder paths with the `AW_PHONE_SYNC_DIR` and `AW_STAGING_DIR` environment variables.
+3. Put the `aw-sync` binary from ActivityWatch at `~/.local/bin/aw-sync`.
+4. Turn off battery optimisation for ActivityWatch and Syncthing on the phone. Otherwise Android will put them to sleep.
 
-- **Backups**: `dashboard-backup.timer` copies the DB daily to `~/.local/share/dashboard-backups/` and keeps 30 copies.
-  To restore: `systemctl --user stop dashboard && cp ~/.local/share/dashboard-backups/dashboard-YYYY-MM-DD.db data/dashboard.db && systemctl --user start dashboard`.
-- **Git**: a local repository with no remote.
-- **Phone data age**: the top apps card shows "📱 N ago". After 12 h without fresh data, a warning appears.
-- **Pomodoro ↔ tasks**: the ▶ button on a task starts the timer for that task. The task then shows 🍅 count and minutes.
-- **Screen time limits** (Screen time → limits): daily limits for an app, the phone, the laptop or all screen time.
-- **Automatic habits**: ≥ N pomodoros, ≥ N focus minutes, ≥ N tasks done, or screen time ≤ N min (counted after the day ends).
-- **Weekly review** (`#review`): averages per day compared with the previous week, plus apps, habits, limits and finished tasks.
-- **Repeating tasks**: daily, weekdays, weekly or monthly. Ticking one off creates the next copy; unticking removes it.
-- **Keyboard**: `1`–`7` switch sections, `←`/`→` change the day, `T` jumps to today, `N` adds a task, `H` adds a habit, `R` refreshes, `?` opens help.
-- **Phone access over Wi-Fi**: the server listens on 0.0.0.0:8765. Other devices must log in (Settings → access from the phone).
-  Without a password, remote access is off. The traffic is plain HTTP, so use this only on a trusted home network.
-- **Hidden apps** (Settings): service apps such as Syncthing-Fork or ActivityWatch are not counted.
-  The ⊘ button in top apps hides an app in one click.
+## Calendar
+
+In Google Calendar, open the calendar's settings, then *Integrate calendar*, and copy the **Secret address in iCal format**. Paste it into the dashboard settings (⚙). You can add several links.
+
+## Security
+
+- Without a password set in settings, the dashboard refuses every request that doesn't come from localhost.
+- With a password, other devices log in and get a signed session cookie. The traffic is plain HTTP, so use this only on a trusted home network, or put it behind a reverse proxy with TLS.
+- Secret settings, such as the password hash and the session key, are never sent to the page.
