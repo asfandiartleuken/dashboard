@@ -23,6 +23,21 @@
 
   function save() {
     try { localStorage.setItem("pomo", JSON.stringify(Object.fromEntries(KEYS.map((k) => [k, P[k]])))); } catch {}
+    syncAlarm();
+  }
+
+  // The server shows a desktop notification at the end time even when this tab sleeps in the background
+  // or is closed. On this computer that replaces the browser's own notification (no duplicates).
+  const local = ["127.0.0.1", "localhost", "::1", "[::1]"].includes(location.hostname);
+  let alarmAt = null, desktop = false;
+  const endMsg = (m) => (m === "focus" ? t("Помидор готов — время отдохнуть") : t("Перерыв окончен — за работу"));
+  function syncAlarm() {
+    const at = P.running ? P.endsAt : null;
+    if (at === alarmAt) return;
+    alarmAt = at;
+    if (at) api("/api/pomodoro/alarm", { method: "PUT", body: { at, title: t("Помодоро"), body: endMsg(P.mode) } })
+      .then((r) => { desktop = !!r.desktop; }).catch(() => { desktop = false; });
+    else api("/api/pomodoro/alarm", { method: "DELETE" }).catch(() => {});
   }
   function restore() {
     try { const s = JSON.parse(localStorage.getItem("pomo") || "null"); if (s) for (const k of KEYS) if (k in s) P[k] = s[k]; } catch {}
@@ -89,8 +104,9 @@
     try { if ("Notification" in window && Notification.permission === "default") Notification.requestPermission(); } catch {}
   }
   function alarm(finished) {
-    const msg = finished === "focus" ? t("Помидор готов — время отдохнуть") : t("Перерыв окончен — за работу");
-    try { if (Notification.permission === "granted") new Notification(t("Помодоро"), { body: msg, tag: "pomodoro" }); } catch {}
+    if (!(local && desktop)) {
+      try { if (Notification.permission === "granted") new Notification(t("Помодоро"), { body: endMsg(finished), tag: "pomodoro" }); } catch {}
+    }
     try {
       const ctx = new (window.AudioContext || window.webkitAudioContext)();
       [0, 0.28, 0.56].forEach((t) => {
@@ -207,7 +223,7 @@
       e.preventDefault();
       P.running ? pause() : start();
     });
-    window.addEventListener("storage", (e) => { if (e.key === "pomo") { restore(); $("#pomo-label").value = P.label; render(); } });
+    window.addEventListener("storage", (e) => { if (e.key === "pomo") { restore(); syncAlarm(); $("#pomo-label").value = P.label; render(); } });
     window.addEventListener("hashchange", () => { if (location.hash === "#pomodoro") { loadStats(); fillTasks(); } });
   }
 
@@ -223,6 +239,7 @@
 
   (async function init() {
     restore();
+    syncAlarm();
     bind();
     try { await loadCfg(); } catch {}
     render();

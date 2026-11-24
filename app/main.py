@@ -3,7 +3,11 @@ import calendar as pycal
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
+import shutil
 import socket
+import subprocess
+import threading
+import time
 
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
@@ -627,6 +631,60 @@ def list_pomodoros(date: str | None = None):
 def delete_pomodoro(pid: int):
     with db.connect() as c:
         c.execute("DELETE FROM pomodoros WHERE id = ?", (pid,))
+    return {"ok": True}
+
+
+# The browser can't be relied on to ring when its tab is in the background or closed, so the server
+# (a user service on this computer) also shows a desktop notification when the running timer ends.
+_alarm: dict = {"timer": None, "at": None}
+_alarm_lock = threading.Lock()
+
+
+class AlarmIn(BaseModel):
+    at: float  # end time, ms since epoch
+    title: str = Field(default="Pomodoro", max_length=100)
+    body: str = Field(default="", max_length=300)
+
+
+def desktop_notify(title: str, body: str) -> None:
+    try:
+        subprocess.Popen(["notify-send", "-a", "Dashboard", "-u", "critical", "-i", "alarm-symbolic",
+                          "-h", "string:sound-name:alarm-clock-elapsed", title, body],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if shutil.which("canberra-gtk-play"):
+            subprocess.Popen(["canberra-gtk-play", "-i", "alarm-clock-elapsed"],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except Exception:
+        pass
+
+
+def _cancel_alarm() -> None:
+    if _alarm["timer"]:
+        _alarm["timer"].cancel()
+    _alarm.update(timer=None, at=None)
+
+
+@app.put("/api/pomodoro/alarm")
+def set_alarm(a: AlarmIn):
+    if not shutil.which("notify-send"):
+        return {"desktop": False}
+    with _alarm_lock:
+        if _alarm["at"] == a.at:
+            return {"desktop": True}
+        _cancel_alarm()
+        delay = a.at / 1000 - time.time()
+        if delay > -5:
+            t = threading.Timer(max(0.0, delay), desktop_notify, (a.title, a.body))
+            t.daemon = True
+            t.start()
+            _alarm.update(timer=t, at=a.at)
+    return {"desktop": True}
+
+
+@app.delete("/api/pomodoro/alarm")
+def cancel_alarm():
+    with _alarm_lock:
+        _cancel_alarm()
     return {"ok": True}
 
 
