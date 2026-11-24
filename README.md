@@ -96,3 +96,7 @@ In Google Calendar, open the calendar's settings, then *Integrate calendar*, and
 - Without a password set in settings, the dashboard refuses every request that doesn't come from localhost.
 - With a password, other devices log in and get a signed session cookie. The traffic is plain HTTP, so use this only on a trusted home network, or put it behind a reverse proxy with TLS.
 - Secret settings, such as the password hash and the session key, are never sent to the page.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
