@@ -34,6 +34,7 @@ Open-Meteo, coding platforms   ─┘        ▲
 | `app/coding.py` | Daily activity from Codeforces, LeetCode and Stepik (public data, no login) |
 | `app/auth.py` | Password login for devices other than localhost |
 | `static/` | The page: `app.js`, `pomodoro.js`, `review.js`, `i18n.js` |
+| `desktop/` | Desktop app window and its installer |
 | `scripts/` | Phone data import and DB backup |
 | `systemd/` | User units for the server, snapshots, backups, ActivityWatch and Syncthing |
 
@@ -63,6 +64,16 @@ systemctl --user enable --now dashboard dashboard-snapshot.timer dashboard-backu
 ```
 
 The units expect the repository at `~/dashboard`. If you put it somewhere else, edit the paths in the units. `dashboard.service` listens on `0.0.0.0` so that the phone can reach it. To keep the dashboard on this machine only, remove the `HOST` line.
+
+### Desktop app
+
+To open the dashboard as a regular app with its own window and icon instead of a browser tab:
+
+```bash
+./desktop/install.sh            # --remove to undo
+```
+
+Then find "Dashboard" in the applications menu. It needs the system packages `python3-gobject`, `gtk4`, `libadwaita` (1.6+) and `webkitgtk6.0`. The app starts `dashboard.service` if it isn't running. `Ctrl` `+`/`-` zooms, `Ctrl+R` reloads.
 
 Useful commands:
 
